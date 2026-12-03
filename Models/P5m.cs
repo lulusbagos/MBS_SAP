@@ -56,7 +56,7 @@ namespace MBS_SAP.Models
         public int? PerusahaanId { get; set; }
 
         [Column("is_pekerja_lapangan")]
-        public bool? IsPekerjaLapangan { get; set; }
+        public bool IsPekerjaLapangan { get; set; } = false;
 
         [Column("fatigue_json")]
         public string? FatigueJson { get; set; }
