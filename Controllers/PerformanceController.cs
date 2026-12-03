@@ -5461,10 +5461,12 @@ namespace MBS_SAP.Controllers
                 };
             }).ToList();
 
-            // 1. Indexim Departments (companyId = 1)
-            if (empsByCompany.TryGetValue(1, out var indeximTargetEmps) && indeximTargetEmps.Any())
+            // Helper: compute scored departments for any company
+            List<DepartmentAchievementViewModel> ComputeScoredDeptsForCompany(int targetCompanyId, List<dynamic> targetEmps)
             {
-                var rawDepts = indeximTargetEmps
+                if (targetEmps == null || !targetEmps.Any()) return new List<DepartmentAchievementViewModel>();
+
+                var rawDepts = targetEmps
                     .GroupBy(e => (string)e.departmentName)
                     .Select(g =>
                     {
@@ -5472,7 +5474,7 @@ namespace MBS_SAP.Controllers
                         int totalTarget = g.Sum(e => (int)e.mtdTotalTarget);
                         int totalActual = g.Sum(e => (int)e.mtdTotalActual);
                         var deptAssignedAp = monthlyActionPlans.Where(a =>
-                            a.PerusahaanId == 1 &&
+                            a.PerusahaanId == targetCompanyId &&
                             ((!string.IsNullOrEmpty(a.DepartemenPja) && string.Equals(a.DepartemenPja.Trim(), deptName.Trim(), StringComparison.OrdinalIgnoreCase)) ||
                              (!string.IsNullOrEmpty(a.DepartemenPic) && string.Equals(a.DepartemenPic.Trim(), deptName.Trim(), StringComparison.OrdinalIgnoreCase)))
                         ).ToList();
@@ -5488,7 +5490,7 @@ namespace MBS_SAP.Controllers
                 int maxDeptTarget = rawDepts.Any() ? rawDepts.Max(d => d.TotalTarget) : 1;
                 if (maxDeptTarget <= 0) maxDeptTarget = 1;
 
-                var scoredDepts = rawDepts.Select(d =>
+                return rawDepts.Select(d =>
                 {
                     double scoreClose = Math.Min(100.0, Math.Max(0.0, d.CloseRate));
                     double scoreKualitas = (deptQualityStats.TryGetValue((d.DeptName ?? "").Trim(), out var dQ) && dQ.TotalRated > 0)
@@ -5500,10 +5502,10 @@ namespace MBS_SAP.Controllers
                         : Math.Min(100.0, Math.Max(0.0, (Math.Log10(d.TotalTarget + 1) / Math.Log10(maxDeptTarget + 1)) * 100.0));
 
                     double totalScore = Math.Round(
-                        Math.Round(scoreClose * 0.30, 2) +
-                        Math.Round(scoreKualitas * 0.25, 2) +
-                        Math.Round(scoreCapaian * 0.35, 2) +
-                        Math.Round(scoreBeban * 0.10, 2), 2);
+                        Math.Round(scoreClose * wClose, 2) +
+                        Math.Round(scoreKualitas * wKualitas, 2) +
+                        Math.Round(scoreCapaian * wCapaian, 2) +
+                        Math.Round(scoreBeban * wBeban, 2), 2);
 
                     return new DepartmentAchievementViewModel
                     {
@@ -5524,7 +5526,12 @@ namespace MBS_SAP.Controllers
                 .ThenByDescending(d => d.MtdCloseRate)
                 .ThenByDescending(d => d.MtdAchievementRate)
                 .ToList();
+            }
 
+            // 1. Indexim Departments (companyId = 1)
+            if (empsByCompany.TryGetValue(1, out var indeximTargetEmps) && indeximTargetEmps.Any())
+            {
+                var scoredDepts = ComputeScoredDeptsForCompany(1, indeximTargetEmps);
                 var activeDepts = scoredDepts.Where(d => d.MtdAchievementRate > 0).ToList();
                 var redZoneDepts = scoredDepts.Where(d => d.MtdAchievementRate == 0).OrderByDescending(d => d.TotalTarget).ToList();
 
@@ -5651,6 +5658,9 @@ namespace MBS_SAP.Controllers
                     CompanyId = mc.Id,
                     ShortCode = mc.Code,
                     CompanyName = compObj?.NamaPerusahaan ?? mc.Name,
+                    TopDepts = empsByCompany.TryGetValue(mc.Id, out var mcEmps)
+                        ? ComputeScoredDeptsForCompany(mc.Id, mcEmps).Where(d => d.MtdAchievementRate > 0).Take(3).ToList()
+                        : new List<DepartmentAchievementViewModel>(),
                     TopIndividuals = RankEmployees(new[] { mc.Id }).Take(3).ToList(),
                     MitraIntiNames = allCompanies.Where(c => intiChildIds.Contains(c.PerusahaanId)).Select(c => c.NamaPerusahaan ?? "").OrderBy(n => n).ToList(),
                     TopMitraIntiEmployees = RankEmployees(intiChildIds).Take(3).ToList(),
@@ -13205,6 +13215,7 @@ else if (string.Equals(targetFilter, "nontarget_active", StringComparison.Ordina
         public int CompanyId { get; set; }
         public string ShortCode { get; set; } = string.Empty;
         public string CompanyName { get; set; } = string.Empty;
+        public List<DepartmentAchievementViewModel> TopDepts { get; set; } = new();
         public List<AwardEmployeeItem> TopIndividuals { get; set; } = new();
         public List<string> MitraIntiNames { get; set; } = new();
         public List<AwardEmployeeItem> TopMitraIntiEmployees { get; set; } = new();
