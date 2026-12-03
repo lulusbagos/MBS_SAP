@@ -4639,6 +4639,19 @@ namespace MBS_SAP.Controllers
                 ViewBag.Mode = "dept";
             }
 
+            if (string.Equals(mode, "awards", StringComparison.OrdinalIgnoreCase) && !isAdmin)
+            {
+                mode = "dept";
+                ViewBag.Mode = "dept";
+            }
+
+            if (string.Equals(mode, "awards", StringComparison.OrdinalIgnoreCase) && isAdmin)
+            {
+                ViewBag.AwardsData = await BuildLeagueAwardsDataAsync(
+                    selectedYear, selectedMonth, allCompanies, allowedCompanies, relations);
+                return View();
+            }
+
             var qualitySummary = await _qualityService.GetMonthlyQualityStatsAsync(selectedYear, selectedMonth);
             var nikQualityStats = qualitySummary.NikStats;
             var deptQualityStats = qualitySummary.DeptStats;
@@ -5340,6 +5353,319 @@ namespace MBS_SAP.Controllers
             }
 
             return View();
+        }
+
+        private async Task<LeagueAwardsViewModel> BuildLeagueAwardsDataAsync(
+            int selectedYear,
+            int selectedMonth,
+            List<PerusahaanView> allCompanies,
+            List<PerusahaanView> allowedCompanies,
+            List<PerusahaanHierarchyRelationView> relations)
+        {
+            var model = new LeagueAwardsViewModel
+            {
+                Year = selectedYear,
+                Month = selectedMonth
+            };
+
+            var qualitySummary = await _qualityService.GetMonthlyQualityStatsAsync(selectedYear, selectedMonth);
+            var nikQualityStats = qualitySummary.NikStats;
+            var deptQualityStats = qualitySummary.DeptStats;
+            var compQualityStats = qualitySummary.CompStats;
+            var monthlyActionPlans = await GetMonthlyActionPlansAsync(selectedYear, selectedMonth);
+
+            var startOfMonthM = new DateTime(selectedYear, selectedMonth, 1);
+            var endOfMonthM = startOfMonthM.AddMonths(1).AddTicks(-1);
+            bool isCurrentNewPolicy = (selectedYear > 2026) || (selectedYear == 2026 && selectedMonth >= 9);
+            double wClose = isCurrentNewPolicy ? 0.30 : 0.40;
+            double wKualitas = 0.25;
+            double wCapaian = isCurrentNewPolicy ? 0.35 : 0.20;
+            double wBeban = isCurrentNewPolicy ? 0.10 : 0.15;
+
+            var allHazardsMonth = (await _context.HazardReports
+                .Where(h => !h.IsDeleted && h.PerusahaanId.HasValue && h.Tanggal >= startOfMonthM && h.Tanggal <= endOfMonthM && h.Nik != null)
+                .Select(h => new { h.PerusahaanId, Nik = h.Nik.Trim(), h.Tanggal, h.Waktu, h.Lokasi, h.StatusTemuan, Temuan = h.Temuan.Substring(0, 100) })
+                .Distinct()
+                .ToListAsync())
+                .Select(h => new { h.PerusahaanId, h.Nik, h.StatusTemuan })
+                .ToList();
+
+            var hazardCounts = allHazardsMonth.GroupBy(h => h.PerusahaanId!.Value).ToDictionary(g => g.Key, g => g.Count());
+            var closedHazardCounts = allHazardsMonth.Where(h => IsClosedStatus(h.StatusTemuan)).GroupBy(h => h.PerusahaanId!.Value).ToDictionary(g => g.Key, g => g.Count());
+
+            var companiesToCompare = allowedCompanies
+                .Where(c => !ExcludedCompanies.IsExcluded(c.PerusahaanId))
+                .ToList();
+
+            var empsByCompany = new Dictionary<int, List<dynamic>>();
+            var companyRaw = new List<(PerusahaanView Comp, int EmpCount, int TotalTarget, int TotalActual, double MtdRate, double CloseRate)>();
+
+            foreach (var comp in companiesToCompare)
+            {
+                var compEmps = await GetEmployeesComplianceData(comp.PerusahaanId, null, selectedYear, selectedMonth, null, includeNonTarget: false);
+                var targetEmps = compEmps.Where(e => (bool)e.isTargetSap).ToList();
+                empsByCompany[comp.PerusahaanId] = targetEmps;
+
+                int totalTarget = targetEmps.Sum(e => (int)e.mtdTotalTarget);
+                int totalActual = targetEmps.Sum(e => (int)e.mtdTotalActual);
+                if (totalTarget <= 0) continue;
+
+                var compAssignedAp = monthlyActionPlans.Where(a => a.PerusahaanId == comp.PerusahaanId).ToList();
+                int compApTotal = compAssignedAp.Count;
+                int compApClosed = compAssignedAp.Count(a => IsClosedStatus(a.Status));
+                int hC = hazardCounts.TryGetValue(comp.PerusahaanId, out int hcVal) ? hcVal : 0;
+                int hCClosed = closedHazardCounts.TryGetValue(comp.PerusahaanId, out int hccVal) ? hccVal : 0;
+
+                int effTotAp = compApTotal >= hC && compApTotal > 0 ? compApTotal : hC;
+                int effClAp = compApTotal >= hC && compApTotal > 0 ? compApClosed : hCClosed;
+                double closeRate = effTotAp > 0 ? Math.Round(Math.Min(100.0, (double)effClAp / effTotAp * 100.0), 1) : 100.0;
+                double mtdRate = Math.Min(100.0, Math.Round((double)totalActual / totalTarget * 100.0, 1));
+
+                companyRaw.Add((comp, targetEmps.Count, totalTarget, totalActual, mtdRate, closeRate));
+            }
+
+            int maxTargetAll = companyRaw.Any() ? companyRaw.Max(x => x.TotalTarget) : 1;
+            if (maxTargetAll <= 0) maxTargetAll = 1;
+
+            var scoredCompanies = companyRaw.Select(x =>
+            {
+                double scorePencapaian = Math.Min(100.0, Math.Max(0.0, x.MtdRate));
+                double scoreSkalaBeban = x.TotalTarget >= maxTargetAll
+                    ? 100.0
+                    : Math.Min(100.0, Math.Max(0.0, (Math.Log10(x.TotalTarget + 1) / Math.Log10(maxTargetAll + 1)) * 100.0));
+                double scoreCloseRate = x.CloseRate;
+                double scoreKualitas = (compQualityStats.TryGetValue(x.Comp.PerusahaanId, out var cQ) && cQ.TotalRated > 0)
+                    ? cQ.ScoreKualitas
+                    : (x.TotalActual > 0 ? 100.0 : 0.0);
+
+                double totalScore = Math.Round(
+                    Math.Round(scoreCloseRate * wClose, 2) +
+                    Math.Round(scoreKualitas * wKualitas, 2) +
+                    Math.Round(scorePencapaian * wCapaian, 2) +
+                    Math.Round(scoreSkalaBeban * wBeban, 2), 2);
+
+                return new AwardCompanyItem
+                {
+                    CompanyId = x.Comp.PerusahaanId,
+                    CompanyName = x.Comp.NamaPerusahaan ?? "",
+                    PjoName = x.Comp.NamaPjo ?? "-",
+                    TipePerusahaanId = x.Comp.TipePerusahaanId,
+                    EmployeeCount = x.EmpCount,
+                    TotalTarget = x.TotalTarget,
+                    TotalActual = x.TotalActual,
+                    MtdAchievementRate = x.MtdRate,
+                    MtdCloseRate = Math.Round(scoreCloseRate, 1),
+                    ScoreKualitas = Math.Round(scoreKualitas, 1),
+                    ScoreSkalaBeban = Math.Round(scoreSkalaBeban, 1),
+                    TotalScore = totalScore
+                };
+            }).ToList();
+
+            // 1. Indexim Departments (companyId = 1)
+            if (empsByCompany.TryGetValue(1, out var indeximTargetEmps) && indeximTargetEmps.Any())
+            {
+                var rawDepts = indeximTargetEmps
+                    .GroupBy(e => (string)e.departmentName)
+                    .Select(g =>
+                    {
+                        string deptName = g.Key ?? "";
+                        int totalTarget = g.Sum(e => (int)e.mtdTotalTarget);
+                        int totalActual = g.Sum(e => (int)e.mtdTotalActual);
+                        var deptAssignedAp = monthlyActionPlans.Where(a =>
+                            a.PerusahaanId == 1 &&
+                            ((!string.IsNullOrEmpty(a.DepartemenPja) && string.Equals(a.DepartemenPja.Trim(), deptName.Trim(), StringComparison.OrdinalIgnoreCase)) ||
+                             (!string.IsNullOrEmpty(a.DepartemenPic) && string.Equals(a.DepartemenPic.Trim(), deptName.Trim(), StringComparison.OrdinalIgnoreCase)))
+                        ).ToList();
+                        int totAp = deptAssignedAp.Count;
+                        int clAp = deptAssignedAp.Count(a => IsClosedStatus(a.Status));
+                        double closeRate = totAp > 0 ? Math.Round(Math.Min(100.0, (double)clAp / totAp * 100.0), 1) : 100.0;
+                        double mtdRate = totalTarget > 0 ? Math.Min(100.0, Math.Round((double)totalActual / totalTarget * 100.0, 1)) : 0;
+                        return new { DeptName = deptName, EmployeeCount = g.Count(), TotalTarget = totalTarget, TotalActual = totalActual, MtdRate = mtdRate, CloseRate = closeRate };
+                    })
+                    .Where(d => d.TotalTarget > 0)
+                    .ToList();
+
+                int maxDeptTarget = rawDepts.Any() ? rawDepts.Max(d => d.TotalTarget) : 1;
+                if (maxDeptTarget <= 0) maxDeptTarget = 1;
+
+                var scoredDepts = rawDepts.Select(d =>
+                {
+                    double scoreClose = Math.Min(100.0, Math.Max(0.0, d.CloseRate));
+                    double scoreKualitas = (deptQualityStats.TryGetValue((d.DeptName ?? "").Trim(), out var dQ) && dQ.TotalRated > 0)
+                        ? dQ.ScoreKualitas
+                        : (d.TotalActual > 0 ? 100.0 : 0.0);
+                    double scoreCapaian = Math.Min(100.0, Math.Max(0.0, d.MtdRate));
+                    double scoreBeban = d.TotalTarget >= maxDeptTarget
+                        ? 100.0
+                        : Math.Min(100.0, Math.Max(0.0, (Math.Log10(d.TotalTarget + 1) / Math.Log10(maxDeptTarget + 1)) * 100.0));
+
+                    double totalScore = Math.Round(
+                        Math.Round(scoreClose * 0.30, 2) +
+                        Math.Round(scoreKualitas * 0.25, 2) +
+                        Math.Round(scoreCapaian * 0.35, 2) +
+                        Math.Round(scoreBeban * 0.10, 2), 2);
+
+                    return new DepartmentAchievementViewModel
+                    {
+                        DepartmentName = d.DeptName ?? "",
+                        EmployeeCount = d.EmployeeCount,
+                        TotalTarget = d.TotalTarget,
+                        TotalActual = d.TotalActual,
+                        MtdAchievementRate = d.MtdRate,
+                        MtdCloseRate = d.CloseRate,
+                        ScoreCloseRate = Math.Round(scoreClose, 1),
+                        ScoreKualitas = Math.Round(scoreKualitas, 1),
+                        ScoreCapaian = Math.Round(scoreCapaian, 1),
+                        ScoreSkalaBeban = Math.Round(scoreBeban, 1),
+                        TotalScore = totalScore
+                    };
+                })
+                .OrderByDescending(d => d.TotalScore)
+                .ThenByDescending(d => d.MtdCloseRate)
+                .ThenByDescending(d => d.MtdAchievementRate)
+                .ToList();
+
+                var activeDepts = scoredDepts.Where(d => d.MtdAchievementRate > 0).ToList();
+                var redZoneDepts = scoredDepts.Where(d => d.MtdAchievementRate == 0).OrderByDescending(d => d.TotalTarget).ToList();
+
+                model.TopDepts = activeDepts.Take(3).ToList();
+                model.BestDept = model.TopDepts.FirstOrDefault();
+                model.BottomDepts = redZoneDepts.Concat(activeDepts.OrderBy(d => d.TotalScore)).Take(3).ToList();
+                model.WorstDept = model.BottomDepts.FirstOrDefault();
+            }
+
+            // 2. Main Contractors (TipePerusahaanId == 2) & Sub Contractors (TipePerusahaanId == 3)
+            var maincons = scoredCompanies.Where(c => c.TipePerusahaanId == 2 && c.CompanyId != 1).ToList();
+            var activeMaincons = maincons.Where(c => c.MtdAchievementRate > 0).OrderByDescending(c => c.TotalScore).ThenByDescending(c => c.MtdCloseRate).ThenByDescending(c => c.MtdAchievementRate).ToList();
+            model.TopMaincons = activeMaincons.Take(3).ToList();
+            model.BestMaincon = model.TopMaincons.FirstOrDefault();
+            model.WorstMainconRedZone = maincons.Where(c => c.MtdAchievementRate == 0).OrderByDescending(c => c.TotalTarget).ToList();
+            model.WorstMainconActive = activeMaincons.OrderBy(c => c.TotalScore).Take(3).ToList();
+
+            var subcons = scoredCompanies.Where(c => c.TipePerusahaanId == 3).ToList();
+            var activeSubcons = subcons.Where(c => c.MtdAchievementRate > 0).OrderByDescending(c => c.TotalScore).ThenByDescending(c => c.MtdCloseRate).ThenByDescending(c => c.MtdAchievementRate).ToList();
+            model.TopSubcons = activeSubcons.Take(3).ToList();
+            model.BestSubcon = model.TopSubcons.FirstOrDefault();
+            model.WorstSubconRedZone = subcons.Where(c => c.MtdAchievementRate == 0).OrderByDescending(c => c.TotalTarget).ToList();
+            model.WorstSubconActive = activeSubcons.OrderBy(c => c.TotalScore).Take(3).ToList();
+
+            // Helper to score & rank employees across a set of company IDs
+            List<AwardEmployeeItem> RankEmployees(IEnumerable<int> companyIds)
+            {
+                var pool = companyIds
+                    .Where(cid => empsByCompany.ContainsKey(cid))
+                    .SelectMany(cid => empsByCompany[cid].Select(e => new { CompId = cid, Emp = e }))
+                    .ToList();
+                if (!pool.Any()) return new List<AwardEmployeeItem>();
+
+                int maxTgt = pool.Select(x => (int)x.Emp.mtdTotalTarget).DefaultIfEmpty(1).Max();
+                if (maxTgt <= 0) maxTgt = 1;
+
+                var compLookup = allCompanies.ToDictionary(c => c.PerusahaanId, c => c.NamaPerusahaan ?? "");
+
+                return pool.Select(x =>
+                {
+                    var e = x.Emp;
+                    int empTarget = (int)e.mtdTotalTarget;
+                    int empActual = (int)e.mtdTotalActual;
+                    string eNik = ((string)e.nik ?? "").Trim();
+                    double closeRate = Math.Min(100.0, Math.Max(0.0, (double)e.closeRate));
+                    double complianceRate = Math.Min(100.0, Math.Max(0.0, (double)e.complianceRate));
+                    double scoreKualitas = (nikQualityStats.TryGetValue(eNik, out var empQ) && empQ.TotalRated > 0)
+                        ? empQ.ScoreKualitas
+                        : (empActual > 0 ? 100.0 : 0.0);
+                    double scoreSkalaBeban = empTarget > 0 ? Math.Min(100.0, Math.Max(0.0, ((double)empTarget / maxTgt) * 100.0)) : 0.0;
+                    double totalScore = Math.Round(
+                        Math.Round(closeRate * 0.30, 2) +
+                        Math.Round(scoreKualitas * 0.25, 2) +
+                        Math.Round(complianceRate * 0.35, 2) +
+                        Math.Round(scoreSkalaBeban * 0.10, 2), 2);
+
+                    return new
+                    {
+                        Item = new AwardEmployeeItem
+                        {
+                            Nik = eNik,
+                            Name = (string)e.karyawanName ?? "",
+                            CompanyId = x.CompId,
+                            CompanyName = compLookup.TryGetValue(x.CompId, out var cname) ? cname : "",
+                            DepartmentName = (string)e.departmentName ?? "",
+                            JabatanName = (string)e.jabatanName ?? "",
+                            TotalTarget = empTarget,
+                            TotalActual = empActual,
+                            TotalActualAll = (int)e.totalActualAll,
+                            OnsiteDays = (int)e.onsiteDays,
+                            ComplianceRate = Math.Round(complianceRate, 1),
+                            CloseRate = Math.Round(closeRate, 1),
+                            ScoreKualitas = Math.Round(scoreKualitas, 1),
+                            ScoreSkalaBeban = Math.Round(scoreSkalaBeban, 1),
+                            TotalScore = totalScore
+                        },
+                        CompletionTime = (DateTime?)e.completionOrLastReportTime ?? DateTime.MaxValue
+                    };
+                })
+                .OrderByDescending(x => x.Item.TotalScore)
+                .ThenByDescending(x => x.Item.ComplianceRate)
+                .ThenByDescending(x => x.Item.CloseRate)
+                .ThenBy(x => x.CompletionTime)
+                .ThenByDescending(x => x.Item.TotalActualAll)
+                .Select(x => x.Item)
+                .ToList();
+            }
+
+            // 3. Best Individual PT Indexim Coalindo (Rank 1, 2, 3)
+            model.IndeximTop3 = RankEmployees(new[] { 1 }).Take(3).ToList();
+
+            // 4. KPP (4), MGE (5), UDU (3) Groups
+            var mainconTargets = new (int Id, string Code, string Name)[]
+            {
+                (4, "KPP", "PT KALIMANTAN PRIMA PERSADA"),
+                (5, "MGE", "PT MEGA GLOBAL ENERGY"),
+                (3, "UDU", "PT UNGGUL DINAMIKA UTAMA")
+            };
+
+            foreach (var mc in mainconTargets)
+            {
+                var childIds = new HashSet<int>();
+                foreach (var c in companiesToCompare)
+                {
+                    if (c.PerusahaanIndukId == mc.Id && c.PerusahaanId != mc.Id) childIds.Add(c.PerusahaanId);
+                }
+                foreach (var r in relations)
+                {
+                    if (r.ParentCompanyId == mc.Id && r.ChildCompanyId.HasValue && r.ChildCompanyId.Value != mc.Id
+                        && !ExcludedCompanies.IsExcluded(r.ChildCompanyId.Value))
+                    {
+                        childIds.Add(r.ChildCompanyId.Value);
+                    }
+                }
+
+                var intiChildIds = childIds
+                    .Where(cid => allCompanies.Any(c => c.PerusahaanId == cid && CoreCompanyNames.Contains(c.NamaPerusahaan ?? "")))
+                    .ToList();
+                var nonIntiChildIds = childIds.Where(cid => !intiChildIds.Contains(cid)).ToList();
+
+                var compObj = allCompanies.FirstOrDefault(c => c.PerusahaanId == mc.Id);
+                var groupVm = new MainconAwardGroupViewModel
+                {
+                    CompanyId = mc.Id,
+                    ShortCode = mc.Code,
+                    CompanyName = compObj?.NamaPerusahaan ?? mc.Name,
+                    TopIndividuals = RankEmployees(new[] { mc.Id }).Take(3).ToList(),
+                    MitraIntiNames = allCompanies.Where(c => intiChildIds.Contains(c.PerusahaanId)).Select(c => c.NamaPerusahaan ?? "").OrderBy(n => n).ToList(),
+                    TopMitraIntiEmployees = RankEmployees(intiChildIds).Take(3).ToList(),
+                    TopMitraNonIntiCompanies = scoredCompanies
+                        .Where(c => nonIntiChildIds.Contains(c.CompanyId) && c.MtdAchievementRate > 0)
+                        .OrderByDescending(c => c.TotalScore)
+                        .ThenByDescending(c => c.MtdCloseRate)
+                        .Take(3)
+                        .ToList(),
+                    TopMitraNonIntiEmployees = RankEmployees(nonIntiChildIds).Take(3).ToList()
+                };
+                model.MainconGroups.Add(groupVm);
+            }
+
+            return model;
         }
 
         [HttpGet]
@@ -8431,341 +8757,6 @@ namespace MBS_SAP.Controllers
 
                 for (int i = 0; i < underHeaders.Length; i++)
                 {
-                    var cell = wsUnder.Cell(6, i + 1);
-                    cell.Value = underHeaders[i];
-                    cell.Style.Font.Bold = true;
-                    cell.Style.Font.FontSize = 10;
-                    cell.Style.Font.FontColor = XLColor.White;
-                    cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#991b1b");
-                    cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    cell.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-                }
-                wsUnder.Row(6).Height = 26;
-
-                int row = 7;
-                int no = 1;
-                foreach (var emp in underTargetedSupervisors)
-                {
-                    int totalAct = (int)(emp.mtdTotalActual ?? emp.totalActualAll ?? 0);
-                    int hzAct = (int)(emp.hazard?.actual ?? 0);
-                    int ipAct = (int)(emp.inspeksi?.actual ?? 0);
-                    int stAct = (int)(emp.safetyTalk?.actual ?? 0);
-
-                    wsUnder.Cell(row, 1).Value = no++;
-                    wsUnder.Cell(row, 2).Value = (string)emp.nik;
-                    wsUnder.Cell(row, 3).Value = (string)emp.karyawanName;
-                    wsUnder.Cell(row, 4).Value = (string)emp.departmentName;
-                    wsUnder.Cell(row, 5).Value = (string)(emp.namaJabatanExisting ?? emp.jabatanName ?? "-");
-                    wsUnder.Cell(row, 6).Value = (string)(emp.namaJabatanStandar ?? "-");
-                    wsUnder.Cell(row, 7).Value = "Masuk List Wajib SAP (Pengawas Operasional)";
-                    wsUnder.Cell(row, 8).Value = "NON SAP (Target 0)";
-                    wsUnder.Cell(row, 9).Value = totalAct;
-                    wsUnder.Cell(row, 10).Value = hzAct;
-                    wsUnder.Cell(row, 11).Value = ipAct;
-                    wsUnder.Cell(row, 12).Value = stAct;
-                    wsUnder.Cell(row, 13).Value = (string)(emp.alasanTargetZero ?? "Override daftar NIK/jabatan di ONE DB");
-                    wsUnder.Cell(row, 14).Value = "Ubah level jabatan di ONE DB menjadi Pengawas agar terdaftar di skuad target K3 bulanan";
-
-                    wsUnder.Cell(row, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    wsUnder.Cell(row, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    wsUnder.Cell(row, 7).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    wsUnder.Cell(row, 8).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    wsUnder.Cell(row, 8).Style.Font.Bold = true;
-                    wsUnder.Cell(row, 8).Style.Font.FontColor = XLColor.FromHtml("#b91c1c");
-
-                    for (int c = 9; c <= 12; c++)
-                    {
-                        wsUnder.Cell(row, c).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                        wsUnder.Cell(row, c).Style.Font.Bold = (c == 9 && totalAct > 0);
-                        if (c == 9 && totalAct > 0)
-                        {
-                            wsUnder.Cell(row, c).Style.Font.FontColor = XLColor.FromHtml("#16a34a");
-                        }
-                    }
-
-                    var rRange = wsUnder.Range(row, 1, row, underHeaders.Length);
-                    rRange.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
-                    rRange.Style.Border.OutsideBorderColor = XLColor.FromHtml("#cbd5e1");
-                    rRange.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
-                    rRange.Style.Border.InsideBorderColor = XLColor.FromHtml("#e2e8f0");
-                    if (row % 2 == 0) rRange.Style.Fill.BackgroundColor = XLColor.FromHtml("#fff1f2");
-
-                    row++;
-                }
-
-                wsUnder.SheetView.FreezeRows(6);
-                wsUnder.Columns().AdjustToContents();
-
-                // ==========================================
-                // SHEET 2: JABATAN TIDAK WAJIB SAP (PELAKSANA) TETAPI DIBERI TARGET SAP
-                // ==========================================
-                var wsOver = workbook.Worksheets.Add("2. Non-Staf Tertarget");
-                wsOver.ShowGridLines = true;
-
-                // Title Banner
-                wsOver.Cell(1, 1).Value = "AUDIT MASTER DATA: JABATAN TIDAK WAJIB SAP (NON-STAF / PELAKSANA) TETAPI DIBERI TARGET SAP";
-                wsOver.Cell(1, 1).Style.Font.Bold = true;
-                wsOver.Cell(1, 1).Style.Font.FontSize = 13;
-                wsOver.Cell(1, 1).Style.Font.FontColor = XLColor.FromHtml("#c2410c");
-
-                wsOver.Cell(2, 1).Value = $"PERUSAHAAN: {selectedCompany.NamaPerusahaan} | PERIODE: {periodFormatted}";
-                wsOver.Cell(2, 1).Style.Font.Bold = true;
-                wsOver.Cell(2, 1).Style.Font.FontSize = 11;
-                wsOver.Cell(2, 1).Style.Font.FontColor = XLColor.FromHtml("#1e3a8a");
-
-                wsOver.Cell(3, 1).Value = $"Total Ditemukan: {overTargetedNonStaff.Count} Orang | Waktu Ekspor: {DateTime.Now:dd-MM-yyyy HH:mm} WIB";
-                wsOver.Cell(3, 1).Style.Font.Italic = true;
-                wsOver.Cell(3, 1).Style.Font.FontSize = 9.5;
-                wsOver.Cell(3, 1).Style.Font.FontColor = XLColor.FromHtml("#64748b");
-
-                wsOver.Cell(4, 1).Value = "Keterangan: Karyawan di bawah ini berjabatan pelaksana teknis / non-staf (Cook, Operator, Helper, Crew, Mekanik, Driver, dll) yang tidak wajib target SAP, tetapi di master diberi beban target pengawas.";
-                wsOver.Cell(4, 1).Style.Font.FontSize = 9.5;
-                wsOver.Cell(4, 1).Style.Font.FontColor = XLColor.FromHtml("#c2410c");
-
-                string[] overHeaders = new[] {
-                    "No", "NIK", "Nama Lengkap", "Departemen", "Jabatan ONE DB (Master)", "Jabatan Standar",
-                    "Kategori Jabatan SAP", "Status di Master", "Target Total", "Target Hazard (HZ)", "Target Inspeksi (IP)",
-                    "Target Safety Talk (ST)", "Total Aktual SAP", "Aktual Hazard (HZ)", "Aktual Inspeksi (IP)",
-                    "Aktual Safety Talk (ST)", "% Capaian", "Keterangan Anomali", "Rekomendasi Tindak Lanjut HR / HSE"
-                };
-
-                for (int i = 0; i < overHeaders.Length; i++)
-                {
-                    var cell = wsOver.Cell(6, i + 1);
-                    cell.Value = overHeaders[i];
-                    cell.Style.Font.Bold = true;
-                    cell.Style.Font.FontSize = 10;
-                    cell.Style.Font.FontColor = XLColor.White;
-                    cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#c2410c");
-                    cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    cell.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-                }
-                wsOver.Row(6).Height = 26;
-
-                int oRow = 7;
-                int oNo = 1;
-                foreach (var emp in overTargetedNonStaff)
-                {
-                    int tgtTotal = (int)emp.mtdTotalTarget;
-                    int tgtHz = (int)emp.hazard.target;
-                    int tgtIp = (int)emp.inspeksi.target;
-                    int tgtSt = (int)emp.safetyTalk.target;
-
-                    int actTotal = (int)emp.mtdTotalActual;
-                    int actHz = (int)emp.hazard.actual;
-                    int actIp = (int)emp.inspeksi.actual;
-                    int actSt = (int)emp.safetyTalk.actual;
-                    double rate = (double)emp.complianceRate;
-
-                    wsOver.Cell(oRow, 1).Value = oNo++;
-                    wsOver.Cell(oRow, 2).Value = (string)emp.nik;
-                    wsOver.Cell(oRow, 3).Value = (string)emp.karyawanName;
-                    wsOver.Cell(oRow, 4).Value = (string)emp.departmentName;
-                    wsOver.Cell(oRow, 5).Value = (string)(emp.namaJabatanExisting ?? emp.jabatanName ?? "-");
-                    wsOver.Cell(oRow, 6).Value = (string)(emp.namaJabatanStandar ?? "-");
-                    wsOver.Cell(oRow, 7).Value = "Tidak Wajib SAP (Pelaksana / Non-Staf)";
-                    wsOver.Cell(oRow, 8).Value = "Tertarget SAP (Over-Target)";
-                    wsOver.Cell(oRow, 9).Value = tgtTotal;
-                    wsOver.Cell(oRow, 10).Value = tgtHz;
-                    wsOver.Cell(oRow, 11).Value = tgtIp;
-                    wsOver.Cell(oRow, 12).Value = tgtSt;
-                    wsOver.Cell(oRow, 13).Value = actTotal;
-                    wsOver.Cell(oRow, 14).Value = actHz;
-                    wsOver.Cell(oRow, 15).Value = actIp;
-                    wsOver.Cell(oRow, 16).Value = actSt;
-                    wsOver.Cell(oRow, 17).Value = $"{rate:F1}%";
-                    wsOver.Cell(oRow, 18).Value = "Jabatan pelaksana/non-staf yang harusnya tidak wajib SAP, namun di master diberi target";
-                    wsOver.Cell(oRow, 19).Value = "Kaji ulang master: Ubah status menjadi Non-Target jika murni pelaksana operasional non-pengawas";
-
-                    wsOver.Cell(oRow, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    wsOver.Cell(oRow, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    wsOver.Cell(oRow, 7).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    wsOver.Cell(oRow, 8).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    wsOver.Cell(oRow, 8).Style.Font.Bold = true;
-                    wsOver.Cell(oRow, 8).Style.Font.FontColor = XLColor.FromHtml("#c2410c");
-
-                    for (int c = 9; c <= 17; c++)
-                    {
-                        wsOver.Cell(oRow, c).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                    }
-                    wsOver.Cell(oRow, 9).Style.Font.Bold = true;
-                    wsOver.Cell(oRow, 13).Style.Font.Bold = true;
-                    if (actTotal > 0)
-                    {
-                        wsOver.Cell(oRow, 13).Style.Font.FontColor = XLColor.FromHtml("#16a34a");
-                    }
-
-                    var oRowRange = wsOver.Range(oRow, 1, oRow, overHeaders.Length);
-                    oRowRange.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
-                    oRowRange.Style.Border.OutsideBorderColor = XLColor.FromHtml("#fed7aa");
-                    oRowRange.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
-                    oRowRange.Style.Border.InsideBorderColor = XLColor.FromHtml("#fed7aa");
-                    if (oRow % 2 == 0) oRowRange.Style.Fill.BackgroundColor = XLColor.FromHtml("#fff7ed");
-
-                    oRow++;
-                }
-
-                wsOver.SheetView.FreezeRows(6);
-                wsOver.Columns().AdjustToContents();
-
-                using (var stream = new MemoryStream())
-                {
-                    workbook.SaveAs(stream);
-                    var content = stream.ToArray();
-                    string safeCompName = string.Concat((selectedCompany.NamaPerusahaan ?? "Company").Split(Path.GetInvalidFileNameChars())).Replace(" ", "_");
-                    string fileName = $"Audit_Anomali_Target_SAP_{safeCompName}_{monthName}_{selectedYear}.xlsx";
-                    return File(content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
-                }
-            }
-        }
-
-        [HttpGet]
-        public async Task<IActionResult> ExportSapDetailToExcel(int? companyId = null, string mode = "dept", string? departmentName = null, int? year = null, int? month = null, string targetFilter = "target", int? parentId = null)
-        {
-            await _context.Database.ExecuteSqlRawAsync("SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;");
-
-            var today = DateTime.Today;
-            int selectedYear = year ?? today.Year;
-            int selectedMonth = month ?? today.Month;
-
-            var startOfMonth = new DateTime(selectedYear, selectedMonth, 1);
-            var endOfMonth = startOfMonth.AddMonths(1).AddDays(-1);
-
-            string[] monthNames = { "", "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember" };
-            string monthName = (selectedMonth >= 1 && selectedMonth <= 12) ? monthNames[selectedMonth] : selectedMonth.ToString();
-            string periodFormatted = $"{monthName.ToUpper()} {selectedYear}";
-
-            var (resolvedCompanyId, allowedCompanyIds) = await ResolveCompanyScopeAsync();
-            var userNik = User.FindFirst(ClaimTypes.NameIdentifier)?.Value 
-                          ?? User.FindFirst("Nrp")?.Value 
-                          ?? User.Identity?.Name ?? "";
-            var roleClaim = User.FindFirst(ClaimTypes.Role)?.Value ?? User.FindFirst("Role")?.Value ?? "";
-            var isOwnerRole = string.Equals(roleClaim, "Owner", StringComparison.OrdinalIgnoreCase);
-            var userCompanyStr = User.FindFirst("CompanyId")?.Value;
-            int? loggedInUserCompanyId = int.TryParse(userCompanyStr, out int parsedCid) && parsedCid > 0 ? parsedCid : resolvedCompanyId;
-            var isTopCompany = loggedInUserCompanyId.HasValue && loggedInUserCompanyId.Value == 1;
-            var isAdmin = User.IsInRole("Admin") 
-                          || User.IsInRole("Administrator") 
-                          || string.Equals(roleClaim, "Admin", StringComparison.OrdinalIgnoreCase) 
-                          || string.Equals(roleClaim, "Administrator", StringComparison.OrdinalIgnoreCase) 
-                          || string.Equals(userNik, "24051940986", StringComparison.OrdinalIgnoreCase);
-            bool isTopParent = isAdmin || isOwnerRole || isTopCompany;
-
-            var jobTitle = User.FindFirst("JobTitle")?.Value;
-            var department = User.FindFirst("Department")?.Value;
-            bool isSafetyRole = CheckIsSafetyRole(jobTitle, department, isAdmin);
-
-            // Access Control: User must be authenticated
-            if (User.Identity?.IsAuthenticated != true)
-            {
-                return Challenge();
-            }
-
-            var allCompanies = await _context.Perusahaans
-                .Where(p => p.StatusAktif)
-                .OrderBy(p => p.NamaPerusahaan)
-                .ToListAsync();
-
-            List<PerusahaanView> allowedCompanies;
-            if (isTopParent)
-            {
-                allowedCompanies = allCompanies.Where(p => !ExcludedCompanies.IsExcluded(p.PerusahaanId)).ToList();
-            }
-            else
-            {
-                allowedCompanies = allCompanies
-                    .Where(p => allowedCompanyIds.Contains(p.PerusahaanId) && !ExcludedCompanies.IsExcluded(p.PerusahaanId))
-                    .ToList();
-            }
-
-            if (allowedCompanies == null || !allowedCompanies.Any())
-            {
-                return RedirectToAction("Index", "Home");
-            }
-
-            int defaultCompanyId = 0;
-            if (isTopParent)
-            {
-                defaultCompanyId = 1;
-            }
-            else
-            {
-                defaultCompanyId = loggedInUserCompanyId ?? (allowedCompanies.Any() ? allowedCompanies.First().PerusahaanId : 1);
-            }
-
-            int selectedCompanyId = companyId ?? defaultCompanyId;
-            if (!isTopParent && !allowedCompanyIds.Contains(selectedCompanyId))
-            {
-                selectedCompanyId = defaultCompanyId;
-            }
-
-            var selectedCompany = allCompanies.FirstOrDefault(c => c.PerusahaanId == selectedCompanyId) ?? allowedCompanies.First();
-
-            int? effectiveParentScope = null;
-
-            if (!isTopParent)
-            {
-                if (loggedInUserCompanyId.HasValue && selectedCompanyId != loggedInUserCompanyId.Value)
-                {
-                    effectiveParentScope = loggedInUserCompanyId.Value;
-                }
-                else
-                {
-                    // User viewing their own company (e.g. Hexindo viewing Hexindo):
-                    // Harus tetap bisa melihat seluruh sesama rekan karyawannya (tidak disekat per node/parent)
-                    effectiveParentScope = null;
-                }
-            }
-            else
-            {
-                if (parentId.HasValue && parentId.Value > 0)
-                {
-                    effectiveParentScope = parentId.Value;
-                }
-            }
-
-            var relations = await _context.PerusahaanHierarchyRelations.AsNoTracking().ToListAsync();
-            HashSet<int> targetCompanyIds;
-            if (isTopParent)
-            {
-                targetCompanyIds = allCompanies.Select(c => c.PerusahaanId).ToHashSet();
-            }
-            else
-            {
-                int scopeRootId = loggedInUserCompanyId ?? selectedCompany.PerusahaanId;
-                targetCompanyIds = BuildCompanyHierarchyScope(scopeRootId, allCompanies, relations);
-            }
-
-            if (mode == "core")
-            {
-                var coreComps = allowedCompanies.Where(c => targetCompanyIds.Contains(c.PerusahaanId) && CoreCompanyNames.Contains(c.NamaPerusahaan ?? "")).Select(c => c.PerusahaanId);
-                targetCompanyIds.IntersectWith(coreComps);
-            }
-            else if (mode == "company")
-            {
-                targetCompanyIds.IntersectWith(allowedCompanies.Select(c => c.PerusahaanId));
-            }
-            else
-            {
-                targetCompanyIds = new HashSet<int> { selectedCompany.PerusahaanId };
-            }
-
-            // Fetch compliance data to properly apply targetFilter
-            bool includeNonTarget = !string.Equals(targetFilter, "target", StringComparison.OrdinalIgnoreCase);
-            var allEmpsList = new List<dynamic>();
-            foreach (var cId in targetCompanyIds)
-            {
-                int? cParentScope = (mode == "company" || mode == "core")
-                    ? null
-                    : ((selectedCompanyId > 0 && selectedCompanyId != cId) ? selectedCompanyId : effectiveParentScope);
-                var emps = await GetEmployeesComplianceData(cId, departmentName, selectedYear, selectedMonth, cParentScope, includeNonTarget: includeNonTarget);
-                allEmpsList.AddRange(emps);
-            }
-
-            if (string.Equals(targetFilter, "nontarget_pengawas", StringComparison.OrdinalIgnoreCase))
-            {
-                allEmpsList = allEmpsList.Where(e => (bool)e.isPotentialSupervisorNonSap).ToList();
-            }
             else if (string.Equals(targetFilter, "nontarget_active", StringComparison.OrdinalIgnoreCase))
             {
                 allEmpsList = allEmpsList.Where(e => (bool)e.isNonTarget && (bool)e.isActivelyReporting).ToList();
@@ -12814,5 +12805,75 @@ namespace MBS_SAP.Controllers
         public string PjaName { get; set; } = "-";
         public string PjaNik { get; set; } = "-";
         public List<AreaRiskSubLocationViewModel> SubLocations { get; set; } = new();
+    }
+
+    public class LeagueAwardsViewModel
+    {
+        public int Year { get; set; }
+        public int Month { get; set; }
+        public DepartmentAchievementViewModel? BestDept { get; set; }
+        public DepartmentAchievementViewModel? WorstDept { get; set; }
+        public List<DepartmentAchievementViewModel> TopDepts { get; set; } = new();
+        public List<DepartmentAchievementViewModel> BottomDepts { get; set; } = new();
+
+        public AwardCompanyItem? BestMaincon { get; set; }
+        public List<AwardCompanyItem> TopMaincons { get; set; } = new();
+        public List<AwardCompanyItem> WorstMainconRedZone { get; set; } = new();
+        public List<AwardCompanyItem> WorstMainconActive { get; set; } = new();
+
+        public AwardCompanyItem? BestSubcon { get; set; }
+        public List<AwardCompanyItem> TopSubcons { get; set; } = new();
+        public List<AwardCompanyItem> WorstSubconRedZone { get; set; } = new();
+        public List<AwardCompanyItem> WorstSubconActive { get; set; } = new();
+
+        public List<AwardEmployeeItem> IndeximTop3 { get; set; } = new();
+        public List<MainconAwardGroupViewModel> MainconGroups { get; set; } = new();
+    }
+
+    public class AwardCompanyItem
+    {
+        public int CompanyId { get; set; }
+        public string CompanyName { get; set; } = string.Empty;
+        public string PjoName { get; set; } = string.Empty;
+        public int? TipePerusahaanId { get; set; }
+        public int EmployeeCount { get; set; }
+        public int TotalTarget { get; set; }
+        public int TotalActual { get; set; }
+        public double MtdAchievementRate { get; set; }
+        public double MtdCloseRate { get; set; }
+        public double ScoreKualitas { get; set; }
+        public double ScoreSkalaBeban { get; set; }
+        public double TotalScore { get; set; }
+    }
+
+    public class AwardEmployeeItem
+    {
+        public string Nik { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public int CompanyId { get; set; }
+        public string CompanyName { get; set; } = string.Empty;
+        public string DepartmentName { get; set; } = string.Empty;
+        public string JabatanName { get; set; } = string.Empty;
+        public int TotalTarget { get; set; }
+        public int TotalActual { get; set; }
+        public int TotalActualAll { get; set; }
+        public int OnsiteDays { get; set; }
+        public double ComplianceRate { get; set; }
+        public double CloseRate { get; set; }
+        public double ScoreKualitas { get; set; }
+        public double ScoreSkalaBeban { get; set; }
+        public double TotalScore { get; set; }
+    }
+
+    public class MainconAwardGroupViewModel
+    {
+        public int CompanyId { get; set; }
+        public string ShortCode { get; set; } = string.Empty;
+        public string CompanyName { get; set; } = string.Empty;
+        public List<AwardEmployeeItem> TopIndividuals { get; set; } = new();
+        public List<string> MitraIntiNames { get; set; } = new();
+        public List<AwardEmployeeItem> TopMitraIntiEmployees { get; set; } = new();
+        public List<AwardCompanyItem> TopMitraNonIntiCompanies { get; set; } = new();
+        public List<AwardEmployeeItem> TopMitraNonIntiEmployees { get; set; } = new();
     }
 }

@@ -1407,10 +1407,334 @@
                     <i class="bi bi-globe me-1"></i> Super League (Antar Company)
                 </button>
             }
+            @if (isAdmin)
+            {
+                <button class="btn btn-sm @(currentMode == "awards" ? "btn-warning text-dark shadow-sm" : "btn-link text-secondary text-decoration-none") fw-bold" style="border-radius: 8px;" onclick="location.href='?companyId=@selectedCompanyId&mode=awards&year=@selectedYear&month=@selectedMonth&targetFilter=@targetFilter';">
+                    <i class="bi bi-award-fill me-1"></i> Klasemen Juara &amp; Reward (Admin)
+                </button>
+            }
         </div>
     </div>
 
     <div class="row g-4">
+        @if (currentMode == "awards" && isAdmin)
+        {
+            var awards = ViewBag.AwardsData as MBS_SAP.Controllers.LeagueAwardsViewModel ?? new MBS_SAP.Controllers.LeagueAwardsViewModel();
+            <div class="col-12">
+                <!-- Executive Admin Banner -->
+                <div class="league-card p-3 p-md-4 mb-4" style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 65%, #312e81 100%); color: #ffffff; border: none;">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
+                        <div>
+                            <div class="d-flex align-items-center gap-2 mb-1">
+                                <span class="badge bg-warning text-dark fw-bold px-2 py-1" style="font-size: 10px;"><i class="bi bi-shield-lock-fill me-1"></i> KHUSUS ADMIN</span>
+                                <span class="badge bg-white bg-opacity-15 text-white fw-semibold px-2 py-1" style="font-size: 10px;"><i class="bi bi-calendar3 me-1"></i> Periode: @selectedPeriodLabel</span>
+                            </div>
+                            <h4 class="fw-bold mb-1 text-white" style="letter-spacing: -0.3px;">
+                                <i class="bi bi-trophy-fill text-warning me-2"></i>Klasemen Juara, General Reward &amp; Worst SAP
+                            </h4>
+                            <div class="text-white-50" style="font-size: 12px;">
+                                Rekap otomatis pemenang dan zona perhatian berdasarkan Skor PTS 4 Pilar (Capaian 35% + Close Rate 30% + Kualitas AI 25% + Skala Beban 10%).
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 1. GENERAL REWARD & WORST SAP -->
+                <div class="row g-4 mb-4">
+                    <!-- General Reward -->
+                    <div class="col-lg-6">
+                        <div class="league-card h-100 p-3 p-md-4" style="border-top: 4px solid #10b981;">
+                            <div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom">
+                                <h5 class="fw-bold mb-0 text-dark"><i class="bi bi-award-fill text-success me-2"></i>General Reward (Terbaik)</h5>
+                                <span class="badge bg-success bg-opacity-10 text-success fw-bold">Reward by IC</span>
+                            </div>
+
+                            <!-- Best Dept -->
+                            <div class="p-3 rounded-3 mb-3" style="background: #f0fdf4; border: 1px solid #bbf7d0;">
+                                <div class="text-uppercase fw-bold text-success mb-1" style="font-size: 10.5px; letter-spacing: 0.5px;">Best Dept (PT Indexim Coalindo)</div>
+                                @if (awards.BestDept != null)
+                                {
+                                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                        <div>
+                                            <div class="fw-bold text-dark fs-6">@awards.BestDept.DepartmentName</div>
+                                            <div class="text-muted" style="font-size: 11.5px;">
+                                                Skuad: <strong>@awards.BestDept.EmployeeCount</strong> &bull; Capaian: <strong>@awards.BestDept.MtdAchievementRate.ToString("0.0")%</strong> (@awards.BestDept.TotalActual/@awards.BestDept.TotalTarget) &bull; Close: <strong>@awards.BestDept.MtdCloseRate.ToString("0.0")%</strong> &bull; Kualitas AI: <strong>@awards.BestDept.ScoreKualitas.ToString("0.0")%</strong>
+                                            </div>
+                                        </div>
+                                        <span class="badge bg-success fs-6 px-3 py-2">@awards.BestDept.TotalScore.ToString("0.00") pts</span>
+                                    </div>
+                                    @if (awards.TopDepts.Count > 1)
+                                    {
+                                        <div class="mt-2 pt-2 border-top border-success border-opacity-25 text-muted" style="font-size: 11px;">
+                                            Runner-up: @string.Join(" | ", awards.TopDepts.Skip(1).Select((d, idx) => $"#{idx + 2} {d.DepartmentName} ({d.TotalScore:0.00} pts)"))
+                                        </div>
+                                    }
+                                }
+                                else
+                                {
+                                    <div class="text-muted small">Belum ada data departemen.</div>
+                                }
+                            </div>
+
+                            <!-- Best Main Contractors -->
+                            <div class="p-3 rounded-3 mb-3" style="background: #eff6ff; border: 1px solid #bfdbfe;">
+                                <div class="text-uppercase fw-bold text-primary mb-1" style="font-size: 10.5px; letter-spacing: 0.5px;">Best Main Contractors</div>
+                                @if (awards.BestMaincon != null)
+                                {
+                                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                        <div>
+                                            <div class="fw-bold text-dark fs-6">@awards.BestMaincon.CompanyName</div>
+                                            <div class="text-muted" style="font-size: 11.5px;">
+                                                Skuad: <strong>@awards.BestMaincon.EmployeeCount</strong> &bull; Capaian: <strong>@awards.BestMaincon.MtdAchievementRate.ToString("0.0")%</strong> (@awards.BestMaincon.TotalActual/@awards.BestMaincon.TotalTarget) &bull; Close: <strong>@awards.BestMaincon.MtdCloseRate.ToString("0.0")%</strong> &bull; Kualitas AI: <strong>@awards.BestMaincon.ScoreKualitas.ToString("0.0")%</strong>
+                                            </div>
+                                        </div>
+                                        <span class="badge bg-primary fs-6 px-3 py-2">@awards.BestMaincon.TotalScore.ToString("0.00") pts</span>
+                                    </div>
+                                    @if (awards.TopMaincons.Count > 1)
+                                    {
+                                        <div class="mt-2 pt-2 border-top border-primary border-opacity-25 text-muted" style="font-size: 11px;">
+                                            Runner-up: @string.Join(" | ", awards.TopMaincons.Skip(1).Select((c, idx) => $"#{idx + 2} {c.CompanyName} ({c.TotalScore:0.00} pts)"))
+                                        </div>
+                                    }
+                                }
+                                else
+                                {
+                                    <div class="text-muted small">Belum ada data Main Contractor.</div>
+                                }
+                            </div>
+
+                            <!-- Best Sub Contractors -->
+                            <div class="p-3 rounded-3" style="background: #fefce8; border: 1px solid #fde047;">
+                                <div class="text-uppercase fw-bold text-warning-emphasis mb-1" style="font-size: 10.5px; letter-spacing: 0.5px;">Best Sub Contractors</div>
+                                @if (awards.BestSubcon != null)
+                                {
+                                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                        <div>
+                                            <div class="fw-bold text-dark fs-6">@awards.BestSubcon.CompanyName</div>
+                                            <div class="text-muted" style="font-size: 11.5px;">
+                                                Skuad: <strong>@awards.BestSubcon.EmployeeCount</strong> &bull; Capaian: <strong>@awards.BestSubcon.MtdAchievementRate.ToString("0.0")%</strong> (@awards.BestSubcon.TotalActual/@awards.BestSubcon.TotalTarget) &bull; Close: <strong>@awards.BestSubcon.MtdCloseRate.ToString("0.0")%</strong> &bull; Kualitas AI: <strong>@awards.BestSubcon.ScoreKualitas.ToString("0.0")%</strong>
+                                            </div>
+                                        </div>
+                                        <span class="badge bg-warning text-dark fs-6 px-3 py-2">@awards.BestSubcon.TotalScore.ToString("0.00") pts</span>
+                                    </div>
+                                    @if (awards.TopSubcons.Count > 1)
+                                    {
+                                        <div class="mt-2 pt-2 border-top border-warning border-opacity-25 text-muted" style="font-size: 11px;">
+                                            Runner-up: @string.Join(" | ", awards.TopSubcons.Skip(1).Select((c, idx) => $"#{idx + 2} {c.CompanyName} ({c.TotalScore:0.00} pts)"))
+                                        </div>
+                                    }
+                                }
+                                else
+                                {
+                                    <div class="text-muted small">Belum ada data Sub Contractor.</div>
+                                }
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Worst SAP / Helm Pink -->
+                    <div class="col-lg-6">
+                        <div class="league-card h-100 p-3 p-md-4" style="border-top: 4px solid #e11d48;">
+                            <div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom">
+                                <h5 class="fw-bold mb-0 text-dark"><i class="bi bi-exclamation-octagon-fill text-danger me-2"></i>Worst SAP</h5>
+                                <span class="badge bg-danger bg-opacity-10 text-danger fw-bold">Helm Pink</span>
+                            </div>
+
+                            <!-- Worst Dept -->
+                            <div class="p-3 rounded-3 mb-3" style="background: #fff1f2; border: 1px solid #fecdd3;">
+                                <div class="text-uppercase fw-bold text-danger mb-1" style="font-size: 10.5px; letter-spacing: 0.5px;">Worst Dept (PT Indexim Coalindo)</div>
+                                @if (awards.WorstDept != null)
+                                {
+                                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                        <div>
+                                            <div class="fw-bold text-dark fs-6">@awards.WorstDept.DepartmentName</div>
+                                            <div class="text-muted" style="font-size: 11.5px;">
+                                                Skuad: <strong>@awards.WorstDept.EmployeeCount</strong> &bull; Capaian: <strong>@awards.WorstDept.MtdAchievementRate.ToString("0.0")%</strong> (@awards.WorstDept.TotalActual/@awards.WorstDept.TotalTarget) &bull; Close: <strong>@awards.WorstDept.MtdCloseRate.ToString("0.0")%</strong> &bull; Kualitas AI: <strong>@awards.WorstDept.ScoreKualitas.ToString("0.0")%</strong>
+                                            </div>
+                                        </div>
+                                        <span class="badge bg-danger fs-6 px-3 py-2">@awards.WorstDept.TotalScore.ToString("0.00") pts</span>
+                                    </div>
+                                    @if (awards.BottomDepts.Count > 1)
+                                    {
+                                        <div class="mt-2 pt-2 border-top border-danger border-opacity-25 text-muted" style="font-size: 11px;">
+                                            Terbawah lainnya: @string.Join(" | ", awards.BottomDepts.Skip(1).Select(d => $"{d.DepartmentName} ({d.TotalScore:0.00} pts)"))
+                                        </div>
+                                    }
+                                }
+                            </div>
+
+                            <!-- Worst Main Contractors -->
+                            <div class="p-3 rounded-3 mb-3" style="background: #fff1f2; border: 1px solid #fecdd3;">
+                                <div class="text-uppercase fw-bold text-danger mb-1" style="font-size: 10.5px; letter-spacing: 0.5px;">Worst Main Contractors</div>
+                                @if (awards.WorstMainconRedZone.Any())
+                                {
+                                    <div class="mb-1" style="font-size: 12px;">
+                                        <span class="badge bg-danger me-1">Zona Merah 0% (@awards.WorstMainconRedZone.Count)</span>
+                                        <span class="fw-semibold text-dark">@string.Join(", ", awards.WorstMainconRedZone.Take(3).Select(c => $"{c.CompanyName} (0/{c.TotalTarget})"))</span>
+                                    </div>
+                                }
+                                @if (awards.WorstMainconActive.Any())
+                                {
+                                    var wm = awards.WorstMainconActive.First();
+                                    <div class="text-muted" style="font-size: 11.5px;">
+                                        PTS Terendah (Melapor): <strong class="text-dark">@wm.CompanyName</strong> — <strong>@wm.TotalScore.ToString("0.00") pts</strong> (Capaian @wm.MtdAchievementRate.ToString("0.0")%, @wm.TotalActual/@wm.TotalTarget)
+                                    </div>
+                                }
+                            </div>
+
+                            <!-- Worst Sub Contractors -->
+                            <div class="p-3 rounded-3" style="background: #fff1f2; border: 1px solid #fecdd3;">
+                                <div class="text-uppercase fw-bold text-danger mb-1" style="font-size: 10.5px; letter-spacing: 0.5px;">Worst Sub Contractors</div>
+                                @if (awards.WorstSubconRedZone.Any())
+                                {
+                                    <div class="mb-1" style="font-size: 12px;">
+                                        <span class="badge bg-danger me-1">Zona Merah 0% (@awards.WorstSubconRedZone.Count)</span>
+                                        <span class="fw-semibold text-dark">@string.Join(", ", awards.WorstSubconRedZone.Take(3).Select(c => $"{c.CompanyName} (0/{c.TotalTarget})"))</span>
+                                    </div>
+                                }
+                                @if (awards.WorstSubconActive.Any())
+                                {
+                                    var ws = awards.WorstSubconActive.First();
+                                    <div class="text-muted" style="font-size: 11.5px;">
+                                        PTS Terendah (Melapor): <strong class="text-dark">@ws.CompanyName</strong> — <strong>@ws.TotalScore.ToString("0.00") pts</strong> (Capaian @ws.MtdAchievementRate.ToString("0.0")%, @ws.TotalActual/@ws.TotalTarget)
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 2. BEST INDIVIDUAL PT INDEXIM COALINDO (RANK 1, 2, 3) -->
+                <div class="league-card p-3 p-md-4 mb-4" style="border-top: 4px solid #f59e0b;">
+                    <div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom">
+                        <h5 class="fw-bold mb-0 text-dark"><i class="bi bi-person-badge-fill text-warning me-2"></i>Best Individual &bull; PT Indexim Coalindo (Rank 1, 2, 3)</h5>
+                        <span class="badge bg-warning text-dark fw-bold">Reward by IC</span>
+                    </div>
+                    <div class="row g-3">
+                        @for (int idx = 0; idx < awards.IndeximTop3.Count; idx++)
+                        {
+                            var emp = awards.IndeximTop3[idx];
+                            var medalBg = idx == 0 ? "#fef3c7" : (idx == 1 ? "#f1f5f9" : "#ffedd5");
+                            var medalBorder = idx == 0 ? "#f59e0b" : (idx == 1 ? "#94a3b8" : "#ea580c");
+                            var medalLabel = idx == 0 ? "🥇 RANK 1" : (idx == 1 ? "🥈 RANK 2" : "🥉 RANK 3");
+                            <div class="col-md-4">
+                                <div class="p-3 rounded-3 h-100" style="background: @medalBg; border: 1.5px solid @medalBorder;">
+                                    <div class="d-flex justify-content-between align-items-center mb-2">
+                                        <span class="badge bg-dark text-white fw-bold" style="font-size: 11px;">@medalLabel</span>
+                                        <span class="fw-bold text-dark fs-5">@emp.TotalScore.ToString("0.00") pts</span>
+                                    </div>
+                                    <div class="fw-bold text-dark fs-6">@emp.Name</div>
+                                    <div class="text-muted mb-2" style="font-size: 11.5px;">
+                                        @emp.Nik &bull; @emp.DepartmentName &bull; @emp.JabatanName
+                                    </div>
+                                    <div class="d-flex flex-wrap gap-1" style="font-size: 11px;">
+                                        <span class="badge bg-white text-dark border">Capaian: @emp.ComplianceRate.ToString("0.0")% (@emp.TotalActual/@emp.TotalTarget)</span>
+                                        <span class="badge bg-white text-dark border">Laporan: @emp.TotalActualAll</span>
+                                        <span class="badge bg-white text-dark border">Kualitas: @emp.ScoreKualitas.ToString("0.0")%</span>
+                                        <span class="badge bg-white text-dark border">Close: @emp.CloseRate.ToString("0.0")%</span>
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </div>
+
+                <!-- 3. KPP, MGE, UDU & MITRA KERJA (INTI & NON-INTI) -->
+                <div class="row g-4">
+                    @foreach (var grp in awards.MainconGroups)
+                    {
+                        <div class="col-xl-4">
+                            <div class="league-card h-100 p-3 p-md-4" style="border-top: 4px solid #2563eb;">
+                                <div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom">
+                                    <div>
+                                        <span class="badge bg-primary mb-1">@grp.ShortCode</span>
+                                        <h6 class="fw-bold mb-0 text-dark">@grp.CompanyName</h6>
+                                    </div>
+                                </div>
+
+                                <!-- Best Individual Maincon -->
+                                <div class="mb-3">
+                                    <div class="text-uppercase fw-bold text-primary mb-2" style="font-size: 10.5px;">Best Individual @grp.ShortCode</div>
+                                    @if (grp.TopIndividuals.Any())
+                                    {
+                                        @for (int i = 0; i < grp.TopIndividuals.Count; i++)
+                                        {
+                                            var e = grp.TopIndividuals[i];
+                                            <div class="p-2 rounded-2 mb-1.5 @(i == 0 ? "bg-primary bg-opacity-10 border border-primary border-opacity-25" : "bg-light")" style="font-size: 11.5px;">
+                                                <div class="d-flex justify-content-between">
+                                                    <strong class="text-dark">#@(i + 1) @e.Name</strong>
+                                                    <strong class="text-primary">@e.TotalScore.ToString("0.00") pts</strong>
+                                                </div>
+                                                <div class="text-muted" style="font-size: 10.5px;">@e.Nik &bull; @e.DepartmentName &bull; @e.TotalActual/@e.TotalTarget (Lap: @e.TotalActualAll) &bull; Q: @e.ScoreKualitas.ToString("0.0")%</div>
+                                            </div>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <div class="text-muted small">Belum ada data.</div>
+                                    }
+                                </div>
+
+                                <!-- Best Karyawan Mitra Kerja Inti -->
+                                <div class="mb-3">
+                                    <div class="text-uppercase fw-bold text-success mb-2" style="font-size: 10.5px;">Best Karyawan Mitra Kerja Inti Under @grp.ShortCode</div>
+                                    @if (grp.TopMitraIntiEmployees.Any())
+                                    {
+                                        @for (int i = 0; i < grp.TopMitraIntiEmployees.Count; i++)
+                                        {
+                                            var e = grp.TopMitraIntiEmployees[i];
+                                            <div class="p-2 rounded-2 mb-1.5 @(i == 0 ? "bg-success bg-opacity-10 border border-success border-opacity-25" : "bg-light")" style="font-size: 11.5px;">
+                                                <div class="d-flex justify-content-between">
+                                                    <strong class="text-dark">#@(i + 1) @e.Name</strong>
+                                                    <strong class="text-success">@e.TotalScore.ToString("0.00") pts</strong>
+                                                </div>
+                                                <div class="text-muted" style="font-size: 10.5px;">@e.CompanyName (@e.Nik) &bull; @e.TotalActual/@e.TotalTarget &bull; Q: @e.ScoreKualitas.ToString("0.0")%</div>
+                                            </div>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <div class="text-muted small">Belum ada Mitra Kerja Inti aktif.</div>
+                                    }
+                                </div>
+
+                                <!-- Best Mitra Kerja Non-Inti -->
+                                <div>
+                                    <div class="text-uppercase fw-bold text-warning-emphasis mb-2" style="font-size: 10.5px;">Best Mitra Kerja Non-Inti Under @grp.ShortCode</div>
+                                    @if (grp.TopMitraNonIntiCompanies.Any())
+                                    {
+                                        @for (int i = 0; i < grp.TopMitraNonIntiCompanies.Count; i++)
+                                        {
+                                            var c = grp.TopMitraNonIntiCompanies[i];
+                                            <div class="p-2 rounded-2 mb-1.5 @(i == 0 ? "bg-warning bg-opacity-10 border border-warning border-opacity-50" : "bg-light")" style="font-size: 11.5px;">
+                                                <div class="d-flex justify-content-between">
+                                                    <strong class="text-dark">#@(i + 1) @c.CompanyName</strong>
+                                                    <strong class="text-dark">@c.TotalScore.ToString("0.00") pts</strong>
+                                                </div>
+                                                <div class="text-muted" style="font-size: 10.5px;">Skuad: @c.EmployeeCount &bull; Cap: @c.MtdAchievementRate.ToString("0.0")% (@c.TotalActual/@c.TotalTarget) &bull; Q: @c.ScoreKualitas.ToString("0.0")%</div>
+                                            </div>
+                                        }
+                                        @if (grp.TopMitraNonIntiEmployees.Any())
+                                        {
+                                            var be = grp.TopMitraNonIntiEmployees.First();
+                                            <div class="mt-2 p-2 rounded-2 bg-light border" style="font-size: 11px;">
+                                                <span class="text-muted">Karyawan Non-Inti Terbaik:</span> <strong class="text-dark">@be.Name</strong> (@be.CompanyName) — <strong>@be.TotalScore.ToString("0.00") pts</strong>
+                                            </div>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <div class="text-muted small">Belum ada Mitra Non-Inti aktif.</div>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+        else
+        {
         <!-- Left Column: internal/company standings -->
         <div class="col-xl-7">
             @if (currentMode == "company")
@@ -4246,6 +4570,7 @@
                 </div>
             </div>
         </div>
+        }
     </div>
 </div>
 
