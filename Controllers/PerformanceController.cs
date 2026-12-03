@@ -8757,7 +8757,342 @@ namespace MBS_SAP.Controllers
 
                 for (int i = 0; i < underHeaders.Length; i++)
                 {
-            else if (string.Equals(targetFilter, "nontarget_active", StringComparison.OrdinalIgnoreCase))
+                    var cell = wsUnder.Cell(6, i + 1);
+                    cell.Value = underHeaders[i];
+                    cell.Style.Font.Bold = true;
+                    cell.Style.Font.FontSize = 10;
+                    cell.Style.Font.FontColor = XLColor.White;
+                    cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#991b1b");
+                    cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    cell.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+                }
+                wsUnder.Row(6).Height = 26;
+
+                int row = 7;
+                int no = 1;
+                foreach (var emp in underTargetedSupervisors)
+                {
+                    int totalAct = (int)(emp.mtdTotalActual ?? emp.totalActualAll ?? 0);
+                    int hzAct = (int)(emp.hazard?.actual ?? 0);
+                    int ipAct = (int)(emp.inspeksi?.actual ?? 0);
+                    int stAct = (int)(emp.safetyTalk?.actual ?? 0);
+
+                    wsUnder.Cell(row, 1).Value = no++;
+                    wsUnder.Cell(row, 2).Value = (string)emp.nik;
+                    wsUnder.Cell(row, 3).Value = (string)emp.karyawanName;
+                    wsUnder.Cell(row, 4).Value = (string)emp.departmentName;
+                    wsUnder.Cell(row, 5).Value = (string)(emp.namaJabatanExisting ?? emp.jabatanName ?? "-");
+                    wsUnder.Cell(row, 6).Value = (string)(emp.namaJabatanStandar ?? "-");
+                    wsUnder.Cell(row, 7).Value = "Masuk List Wajib SAP (Pengawas Operasional)";
+                    wsUnder.Cell(row, 8).Value = "NON SAP (Target 0)";
+                    wsUnder.Cell(row, 9).Value = totalAct;
+                    wsUnder.Cell(row, 10).Value = hzAct;
+                    wsUnder.Cell(row, 11).Value = ipAct;
+                    wsUnder.Cell(row, 12).Value = stAct;
+                    wsUnder.Cell(row, 13).Value = (string)(emp.alasanTargetZero ?? "Override daftar NIK/jabatan di ONE DB");
+                    wsUnder.Cell(row, 14).Value = "Ubah level jabatan di ONE DB menjadi Pengawas agar terdaftar di skuad target K3 bulanan";
+
+                    wsUnder.Cell(row, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    wsUnder.Cell(row, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    wsUnder.Cell(row, 7).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    wsUnder.Cell(row, 8).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    wsUnder.Cell(row, 8).Style.Font.Bold = true;
+                    wsUnder.Cell(row, 8).Style.Font.FontColor = XLColor.FromHtml("#b91c1c");
+
+                    for (int c = 9; c <= 12; c++)
+                    {
+                        wsUnder.Cell(row, c).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                        wsUnder.Cell(row, c).Style.Font.Bold = (c == 9 && totalAct > 0);
+                        if (c == 9 && totalAct > 0)
+                        {
+                            wsUnder.Cell(row, c).Style.Font.FontColor = XLColor.FromHtml("#16a34a");
+                        }
+                    }
+
+                    var rRange = wsUnder.Range(row, 1, row, underHeaders.Length);
+                    rRange.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                    rRange.Style.Border.OutsideBorderColor = XLColor.FromHtml("#cbd5e1");
+                    rRange.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+                    rRange.Style.Border.InsideBorderColor = XLColor.FromHtml("#e2e8f0");
+                    if (row % 2 == 0) rRange.Style.Fill.BackgroundColor = XLColor.FromHtml("#fff1f2");
+
+                    row++;
+                }
+
+                wsUnder.SheetView.FreezeRows(6);
+                wsUnder.Columns().AdjustToContents();
+
+                // ==========================================
+                // SHEET 2: JABATAN TIDAK WAJIB SAP (PELAKSANA) TETAPI DIBERI TARGET SAP
+                // ==========================================
+                var wsOver = workbook.Worksheets.Add("2. Non-Staf Tertarget");
+                wsOver.ShowGridLines = true;
+
+                // Title Banner
+                wsOver.Cell(1, 1).Value = "AUDIT MASTER DATA: JABATAN TIDAK WAJIB SAP (NON-STAF / PELAKSANA) TETAPI DIBERI TARGET SAP";
+                wsOver.Cell(1, 1).Style.Font.Bold = true;
+                wsOver.Cell(1, 1).Style.Font.FontSize = 13;
+                wsOver.Cell(1, 1).Style.Font.FontColor = XLColor.FromHtml("#c2410c");
+
+                wsOver.Cell(2, 1).Value = $"PERUSAHAAN: {selectedCompany.NamaPerusahaan} | PERIODE: {periodFormatted}";
+                wsOver.Cell(2, 1).Style.Font.Bold = true;
+                wsOver.Cell(2, 1).Style.Font.FontSize = 11;
+                wsOver.Cell(2, 1).Style.Font.FontColor = XLColor.FromHtml("#1e3a8a");
+
+                wsOver.Cell(3, 1).Value = $"Total Ditemukan: {overTargetedNonStaff.Count} Orang | Waktu Ekspor: {DateTime.Now:dd-MM-yyyy HH:mm} WIB";
+                wsOver.Cell(3, 1).Style.Font.Italic = true;
+                wsOver.Cell(3, 1).Style.Font.FontSize = 9.5;
+                wsOver.Cell(3, 1).Style.Font.FontColor = XLColor.FromHtml("#64748b");
+
+                wsOver.Cell(4, 1).Value = "Keterangan: Karyawan di bawah ini berjabatan pelaksana teknis / non-staf (Cook, Operator, Helper, Crew, Mekanik, Driver, dll) yang tidak wajib target SAP, tetapi di master diberi beban target pengawas.";
+                wsOver.Cell(4, 1).Style.Font.FontSize = 9.5;
+                wsOver.Cell(4, 1).Style.Font.FontColor = XLColor.FromHtml("#c2410c");
+
+                string[] overHeaders = new[] {
+                    "No", "NIK", "Nama Lengkap", "Departemen", "Jabatan ONE DB (Master)", "Jabatan Standar",
+                    "Kategori Jabatan SAP", "Status di Master", "Target Total", "Target Hazard (HZ)", "Target Inspeksi (IP)",
+                    "Target Safety Talk (ST)", "Total Aktual SAP", "Aktual Hazard (HZ)", "Aktual Inspeksi (IP)",
+                    "Aktual Safety Talk (ST)", "% Capaian", "Keterangan Anomali", "Rekomendasi Tindak Lanjut HR / HSE"
+                };
+
+                for (int i = 0; i < overHeaders.Length; i++)
+                {
+                    var cell = wsOver.Cell(6, i + 1);
+                    cell.Value = overHeaders[i];
+                    cell.Style.Font.Bold = true;
+                    cell.Style.Font.FontSize = 10;
+                    cell.Style.Font.FontColor = XLColor.White;
+                    cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#c2410c");
+                    cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    cell.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+                }
+                wsOver.Row(6).Height = 26;
+
+                int oRow = 7;
+                int oNo = 1;
+                foreach (var emp in overTargetedNonStaff)
+                {
+                    int tgtTotal = (int)emp.mtdTotalTarget;
+                    int tgtHz = (int)emp.hazard.target;
+                    int tgtIp = (int)emp.inspeksi.target;
+                    int tgtSt = (int)emp.safetyTalk.target;
+
+                    int actTotal = (int)emp.mtdTotalActual;
+                    int actHz = (int)emp.hazard.actual;
+                    int actIp = (int)emp.inspeksi.actual;
+                    int actSt = (int)emp.safetyTalk.actual;
+                    double rate = (double)emp.complianceRate;
+
+                    wsOver.Cell(oRow, 1).Value = oNo++;
+                    wsOver.Cell(oRow, 2).Value = (string)emp.nik;
+                    wsOver.Cell(oRow, 3).Value = (string)emp.karyawanName;
+                    wsOver.Cell(oRow, 4).Value = (string)emp.departmentName;
+                    wsOver.Cell(oRow, 5).Value = (string)(emp.namaJabatanExisting ?? emp.jabatanName ?? "-");
+                    wsOver.Cell(oRow, 6).Value = (string)(emp.namaJabatanStandar ?? "-");
+                    wsOver.Cell(oRow, 7).Value = "Tidak Wajib SAP (Pelaksana / Non-Staf)";
+                    wsOver.Cell(oRow, 8).Value = "Tertarget SAP (Over-Target)";
+                    wsOver.Cell(oRow, 9).Value = tgtTotal;
+                    wsOver.Cell(oRow, 10).Value = tgtHz;
+                    wsOver.Cell(oRow, 11).Value = tgtIp;
+                    wsOver.Cell(oRow, 12).Value = tgtSt;
+                    wsOver.Cell(oRow, 13).Value = actTotal;
+                    wsOver.Cell(oRow, 14).Value = actHz;
+                    wsOver.Cell(oRow, 15).Value = actIp;
+                    wsOver.Cell(oRow, 16).Value = actSt;
+                    wsOver.Cell(oRow, 17).Value = $"{rate:F1}%";
+                    wsOver.Cell(oRow, 18).Value = "Jabatan pelaksana/non-staf yang harusnya tidak wajib SAP, namun di master diberi target";
+                    wsOver.Cell(oRow, 19).Value = "Kaji ulang master: Ubah status menjadi Non-Target jika murni pelaksana operasional non-pengawas";
+
+                    wsOver.Cell(oRow, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    wsOver.Cell(oRow, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    wsOver.Cell(oRow, 7).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    wsOver.Cell(oRow, 8).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    wsOver.Cell(oRow, 8).Style.Font.Bold = true;
+                    wsOver.Cell(oRow, 8).Style.Font.FontColor = XLColor.FromHtml("#c2410c");
+
+                    for (int c = 9; c <= 17; c++)
+                    {
+                        wsOver.Cell(oRow, c).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    }
+                    wsOver.Cell(oRow, 9).Style.Font.Bold = true;
+                    wsOver.Cell(oRow, 13).Style.Font.Bold = true;
+                    if (actTotal > 0)
+                    {
+                        wsOver.Cell(oRow, 13).Style.Font.FontColor = XLColor.FromHtml("#16a34a");
+                    }
+
+                    var oRowRange = wsOver.Range(oRow, 1, oRow, overHeaders.Length);
+                    oRowRange.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                    oRowRange.Style.Border.OutsideBorderColor = XLColor.FromHtml("#fed7aa");
+                    oRowRange.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+                    oRowRange.Style.Border.InsideBorderColor = XLColor.FromHtml("#fed7aa");
+                    if (oRow % 2 == 0) oRowRange.Style.Fill.BackgroundColor = XLColor.FromHtml("#fff7ed");
+
+                    oRow++;
+                }
+
+                wsOver.SheetView.FreezeRows(6);
+                wsOver.Columns().AdjustToContents();
+
+                using (var stream = new MemoryStream())
+                {
+                    workbook.SaveAs(stream);
+                    var content = stream.ToArray();
+                    string safeCompName = string.Concat((selectedCompany.NamaPerusahaan ?? "Company").Split(Path.GetInvalidFileNameChars())).Replace(" ", "_");
+                    string fileName = $"Audit_Anomali_Target_SAP_{safeCompName}_{monthName}_{selectedYear}.xlsx";
+                    return File(content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
+                }
+            }
+        }
+
+        [HttpGet]
+        public async Task<IActionResult> ExportSapDetailToExcel(int? companyId = null, string mode = "dept", string? departmentName = null, int? year = null, int? month = null, string targetFilter = "target", int? parentId = null)
+        {
+            await _context.Database.ExecuteSqlRawAsync("SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;");
+
+            var today = DateTime.Today;
+            int selectedYear = year ?? today.Year;
+            int selectedMonth = month ?? today.Month;
+
+            var startOfMonth = new DateTime(selectedYear, selectedMonth, 1);
+            var endOfMonth = startOfMonth.AddMonths(1).AddDays(-1);
+
+            string[] monthNames = { "", "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember" };
+            string monthName = (selectedMonth >= 1 && selectedMonth <= 12) ? monthNames[selectedMonth] : selectedMonth.ToString();
+            string periodFormatted = $"{monthName.ToUpper()} {selectedYear}";
+
+            var (resolvedCompanyId, allowedCompanyIds) = await ResolveCompanyScopeAsync();
+            var userNik = User.FindFirst(ClaimTypes.NameIdentifier)?.Value 
+                          ?? User.FindFirst("Nrp")?.Value 
+                          ?? User.Identity?.Name ?? "";
+            var roleClaim = User.FindFirst(ClaimTypes.Role)?.Value ?? User.FindFirst("Role")?.Value ?? "";
+            var isOwnerRole = string.Equals(roleClaim, "Owner", StringComparison.OrdinalIgnoreCase);
+            var userCompanyStr = User.FindFirst("CompanyId")?.Value;
+            int? loggedInUserCompanyId = int.TryParse(userCompanyStr, out int parsedCid) && parsedCid > 0 ? parsedCid : resolvedCompanyId;
+            var isTopCompany = loggedInUserCompanyId.HasValue && loggedInUserCompanyId.Value == 1;
+            var isAdmin = User.IsInRole("Admin") 
+                          || User.IsInRole("Administrator") 
+                          || string.Equals(roleClaim, "Admin", StringComparison.OrdinalIgnoreCase) 
+                          || string.Equals(roleClaim, "Administrator", StringComparison.OrdinalIgnoreCase) 
+                          || string.Equals(userNik, "24051940986", StringComparison.OrdinalIgnoreCase);
+            bool isTopParent = isAdmin || isOwnerRole || isTopCompany;
+
+            var jobTitle = User.FindFirst("JobTitle")?.Value;
+            var department = User.FindFirst("Department")?.Value;
+            bool isSafetyRole = CheckIsSafetyRole(jobTitle, department, isAdmin);
+
+            // Access Control: User must be authenticated
+            if (User.Identity?.IsAuthenticated != true)
+            {
+                return Challenge();
+            }
+
+            var allCompanies = await _context.Perusahaans
+                .Where(p => p.StatusAktif)
+                .OrderBy(p => p.NamaPerusahaan)
+                .ToListAsync();
+
+            List<PerusahaanView> allowedCompanies;
+            if (isTopParent)
+            {
+                allowedCompanies = allCompanies.Where(p => !ExcludedCompanies.IsExcluded(p.PerusahaanId)).ToList();
+            }
+            else
+            {
+                allowedCompanies = allCompanies
+                    .Where(p => allowedCompanyIds.Contains(p.PerusahaanId) && !ExcludedCompanies.IsExcluded(p.PerusahaanId))
+                    .ToList();
+            }
+
+            if (allowedCompanies == null || !allowedCompanies.Any())
+            {
+                return RedirectToAction("Index", "Home");
+            }
+
+            int defaultCompanyId = 0;
+            if (isTopParent)
+            {
+                defaultCompanyId = 1;
+            }
+            else
+            {
+                defaultCompanyId = loggedInUserCompanyId ?? (allowedCompanies.Any() ? allowedCompanies.First().PerusahaanId : 1);
+            }
+
+            int selectedCompanyId = companyId ?? defaultCompanyId;
+            if (!isTopParent && !allowedCompanyIds.Contains(selectedCompanyId))
+            {
+                selectedCompanyId = defaultCompanyId;
+            }
+
+            var selectedCompany = allCompanies.FirstOrDefault(c => c.PerusahaanId == selectedCompanyId) ?? allowedCompanies.First();
+
+            int? effectiveParentScope = null;
+
+            if (!isTopParent)
+            {
+                if (loggedInUserCompanyId.HasValue && selectedCompanyId != loggedInUserCompanyId.Value)
+                {
+                    effectiveParentScope = loggedInUserCompanyId.Value;
+                }
+                else
+                {
+                    // User viewing their own company (e.g. Hexindo viewing Hexindo):
+                    // Harus tetap bisa melihat seluruh sesama rekan karyawannya (tidak disekat per node/parent)
+                    effectiveParentScope = null;
+                }
+            }
+            else
+            {
+                if (parentId.HasValue && parentId.Value > 0)
+                {
+                    effectiveParentScope = parentId.Value;
+                }
+            }
+
+            var relations = await _context.PerusahaanHierarchyRelations.AsNoTracking().ToListAsync();
+            HashSet<int> targetCompanyIds;
+            if (isTopParent)
+            {
+                targetCompanyIds = allCompanies.Select(c => c.PerusahaanId).ToHashSet();
+            }
+            else
+            {
+                int scopeRootId = loggedInUserCompanyId ?? selectedCompany.PerusahaanId;
+                targetCompanyIds = BuildCompanyHierarchyScope(scopeRootId, allCompanies, relations);
+            }
+
+            if (mode == "core")
+            {
+                var coreComps = allowedCompanies.Where(c => targetCompanyIds.Contains(c.PerusahaanId) && CoreCompanyNames.Contains(c.NamaPerusahaan ?? "")).Select(c => c.PerusahaanId);
+                targetCompanyIds.IntersectWith(coreComps);
+            }
+            else if (mode == "company")
+            {
+                targetCompanyIds.IntersectWith(allowedCompanies.Select(c => c.PerusahaanId));
+            }
+            else
+            {
+                targetCompanyIds = new HashSet<int> { selectedCompany.PerusahaanId };
+            }
+
+            // Fetch compliance data to properly apply targetFilter
+            bool includeNonTarget = !string.Equals(targetFilter, "target", StringComparison.OrdinalIgnoreCase);
+            var allEmpsList = new List<dynamic>();
+            foreach (var cId in targetCompanyIds)
+            {
+                int? cParentScope = (mode == "company" || mode == "core")
+                    ? null
+                    : ((selectedCompanyId > 0 && selectedCompanyId != cId) ? selectedCompanyId : effectiveParentScope);
+                var emps = await GetEmployeesComplianceData(cId, departmentName, selectedYear, selectedMonth, cParentScope, includeNonTarget: includeNonTarget);
+                allEmpsList.AddRange(emps);
+            }
+
+            if (string.Equals(targetFilter, "nontarget_pengawas", StringComparison.OrdinalIgnoreCase))
+            {
+                allEmpsList = allEmpsList.Where(e => (bool)e.isPotentialSupervisorNonSap).ToList();
+            }
+else if (string.Equals(targetFilter, "nontarget_active", StringComparison.OrdinalIgnoreCase))
             {
                 allEmpsList = allEmpsList.Where(e => (bool)e.isNonTarget && (bool)e.isActivelyReporting).ToList();
             }
