@@ -366,6 +366,8 @@ namespace MBS_SAP.Services
                     g => g.Key,
                     g => g.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).First());
 
+            var (reassignedHazardIds, reassignedInspectionIds) = await LoadReassignedItemIdsAsync(cancellationToken);
+
             foreach (var row in hazardSourceRows)
             {
                 var normalizedCompany = NormalizeCompanyName(row.CompanyName);
@@ -404,12 +406,14 @@ namespace MBS_SAP.Services
                     var effectiveStatus = (isCurrentClosed && (string.Equals(newStatus, "Open", StringComparison.OrdinalIgnoreCase) || string.Equals(newStatus, "Progress", StringComparison.OrdinalIgnoreCase)))
                         ? existingHazard.StatusTemuan!
                         : newStatus;
+                    bool isReassignedHazard = reassignedHazardIds.Contains(existingHazard.Id);
 
                     if (!string.Equals(existingHazard.StatusTemuan ?? string.Empty, effectiveStatus, StringComparison.OrdinalIgnoreCase) ||
                         !string.Equals(existingHazard.TingkatResiko ?? string.Empty, newRisk ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
-                        !string.Equals(existingHazard.Pja ?? string.Empty, newPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
-                        !string.Equals(existingHazard.NikPja ?? string.Empty, newNikPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
-                        !string.Equals(existingHazard.DepartemenPja ?? string.Empty, newDeptPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
+                        (!isReassignedHazard && (
+                            !string.Equals(existingHazard.Pja ?? string.Empty, newPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(existingHazard.NikPja ?? string.Empty, newNikPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(existingHazard.DepartemenPja ?? string.Empty, newDeptPja ?? string.Empty, StringComparison.OrdinalIgnoreCase))) ||
                         (!string.IsNullOrWhiteSpace(newPerbaikan) && !string.Equals(existingHazard.Perbaikan ?? string.Empty, newPerbaikan, StringComparison.OrdinalIgnoreCase)) ||
                         (!string.IsNullOrWhiteSpace(newTindakan) && !string.Equals(existingHazard.TindakanPerbaikan ?? string.Empty, newTindakan, StringComparison.OrdinalIgnoreCase)) ||
                         (!string.IsNullOrWhiteSpace(newFotoPerbaikan) && !string.Equals(existingHazard.FotoPerbaikan ?? string.Empty, newFotoPerbaikan, StringComparison.OrdinalIgnoreCase)) ||
@@ -420,9 +424,12 @@ namespace MBS_SAP.Services
                         {
                             realHazard.StatusTemuan = effectiveStatus;
                             realHazard.TingkatResiko = newRisk;
-                            realHazard.Pja = newPja;
-                            realHazard.NikPja = newNikPja;
-                            realHazard.DepartemenPja = newDeptPja;
+                            if (!isReassignedHazard)
+                            {
+                                realHazard.Pja = newPja;
+                                realHazard.NikPja = newNikPja;
+                                realHazard.DepartemenPja = newDeptPja;
+                            }
                             if (!string.IsNullOrWhiteSpace(newPerbaikan)) realHazard.Perbaikan = newPerbaikan;
                             if (!string.IsNullOrWhiteSpace(newTindakan)) realHazard.TindakanPerbaikan = newTindakan;
                             if (!string.IsNullOrWhiteSpace(newFotoPerbaikan)) realHazard.FotoPerbaikan = newFotoPerbaikan;
@@ -547,17 +554,23 @@ namespace MBS_SAP.Services
                     var newDeptPja = Truncate(row.DepartemenPja, 150);
                     var newCatatan = Truncate(row.Catatan, 2000);
 
-                    if (!string.Equals(existingInspection.Pja ?? string.Empty, newPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
-                        !string.Equals(existingInspection.NikPja ?? string.Empty, newNikPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
-                        !string.Equals(existingInspection.DepartemenPja ?? string.Empty, newDeptPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
+                    bool isReassignedInspection = reassignedInspectionIds.Contains(existingInspection.Id);
+
+                    if ((!isReassignedInspection && (
+                            !string.Equals(existingInspection.Pja ?? string.Empty, newPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(existingInspection.NikPja ?? string.Empty, newNikPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(existingInspection.DepartemenPja ?? string.Empty, newDeptPja ?? string.Empty, StringComparison.OrdinalIgnoreCase))) ||
                         !string.Equals(existingInspection.Catatan ?? string.Empty, newCatatan ?? string.Empty, StringComparison.OrdinalIgnoreCase))
                     {
                         var realInspection = await _context.Inspections.FindAsync(new object[] { existingInspection.Id }, cancellationToken);
                         if (realInspection != null)
                         {
-                            realInspection.Pja = newPja;
-                            realInspection.NikPja = newNikPja;
-                            realInspection.DepartemenPja = newDeptPja;
+                            if (!isReassignedInspection)
+                            {
+                                realInspection.Pja = newPja;
+                                realInspection.NikPja = newNikPja;
+                                realInspection.DepartemenPja = newDeptPja;
+                            }
                             realInspection.Catatan = newCatatan;
                             hasInspectionChanges = true;
                         }
@@ -1237,6 +1250,8 @@ namespace MBS_SAP.Services
                     g => g.Key,
                     g => g.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).First());
 
+            var (reassignedHazardIds, reassignedInspectionIds) = await LoadReassignedItemIdsAsync(cancellationToken);
+
             foreach (var row in hazardSourceRows)
             {
                 var normalizedCompany = NormalizeCompanyName(row.CompanyName);
@@ -1267,11 +1282,20 @@ namespace MBS_SAP.Services
                     var newFotoPerbaikan = Truncate(row.FotoPerbaikan, 500);
                     var newTemuan = Truncate(row.Temuan, 1000);
 
-                    if (!string.Equals(existingHazard.StatusTemuan ?? string.Empty, newStatus, StringComparison.OrdinalIgnoreCase) ||
+                    var isCurrentClosedUser = string.Equals(existingHazard.StatusTemuan, "Closed", StringComparison.OrdinalIgnoreCase)
+                                           || string.Equals(existingHazard.StatusTemuan, "Close", StringComparison.OrdinalIgnoreCase)
+                                           || string.Equals(existingHazard.StatusTemuan, "Selesai", StringComparison.OrdinalIgnoreCase);
+                    var effectiveStatusUser = (isCurrentClosedUser && (string.Equals(newStatus, "Open", StringComparison.OrdinalIgnoreCase) || string.Equals(newStatus, "Progress", StringComparison.OrdinalIgnoreCase)))
+                        ? existingHazard.StatusTemuan!
+                        : newStatus;
+                    bool isReassignedHazard = reassignedHazardIds.Contains(existingHazard.Id);
+
+                    if (!string.Equals(existingHazard.StatusTemuan ?? string.Empty, effectiveStatusUser, StringComparison.OrdinalIgnoreCase) ||
                         !string.Equals(existingHazard.TingkatResiko ?? string.Empty, newRisk ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
-                        !string.Equals(existingHazard.Pja ?? string.Empty, newPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
-                        !string.Equals(existingHazard.NikPja ?? string.Empty, newNikPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
-                        !string.Equals(existingHazard.DepartemenPja ?? string.Empty, newDeptPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
+                        (!isReassignedHazard && (
+                            !string.Equals(existingHazard.Pja ?? string.Empty, newPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(existingHazard.NikPja ?? string.Empty, newNikPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(existingHazard.DepartemenPja ?? string.Empty, newDeptPja ?? string.Empty, StringComparison.OrdinalIgnoreCase))) ||
                         (!string.IsNullOrWhiteSpace(newPerbaikan) && !string.Equals(existingHazard.Perbaikan ?? string.Empty, newPerbaikan, StringComparison.OrdinalIgnoreCase)) ||
                         (!string.IsNullOrWhiteSpace(newTindakan) && !string.Equals(existingHazard.TindakanPerbaikan ?? string.Empty, newTindakan, StringComparison.OrdinalIgnoreCase)) ||
                         (!string.IsNullOrWhiteSpace(newFotoPerbaikan) && !string.Equals(existingHazard.FotoPerbaikan ?? string.Empty, newFotoPerbaikan, StringComparison.OrdinalIgnoreCase)) ||
@@ -1280,11 +1304,14 @@ namespace MBS_SAP.Services
                         var realHazard = await _context.HazardReports.FindAsync(new object[] { existingHazard.Id }, cancellationToken);
                         if (realHazard != null)
                         {
-                            realHazard.StatusTemuan = newStatus;
+                            realHazard.StatusTemuan = effectiveStatusUser;
                             realHazard.TingkatResiko = newRisk;
-                            realHazard.Pja = newPja;
-                            realHazard.NikPja = newNikPja;
-                            realHazard.DepartemenPja = newDeptPja;
+                            if (!isReassignedHazard)
+                            {
+                                realHazard.Pja = newPja;
+                                realHazard.NikPja = newNikPja;
+                                realHazard.DepartemenPja = newDeptPja;
+                            }
                             if (!string.IsNullOrWhiteSpace(newPerbaikan)) realHazard.Perbaikan = newPerbaikan;
                             if (!string.IsNullOrWhiteSpace(newTindakan)) realHazard.TindakanPerbaikan = newTindakan;
                             if (!string.IsNullOrWhiteSpace(newFotoPerbaikan)) realHazard.FotoPerbaikan = newFotoPerbaikan;
@@ -1408,17 +1435,23 @@ namespace MBS_SAP.Services
                     var newDeptPja = Truncate(row.DepartemenPja, 150);
                     var newCatatan = Truncate(row.Catatan, 2000);
 
-                    if (!string.Equals(existingInspection.Pja ?? string.Empty, newPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
-                        !string.Equals(existingInspection.NikPja ?? string.Empty, newNikPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
-                        !string.Equals(existingInspection.DepartemenPja ?? string.Empty, newDeptPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
+                    bool isReassignedInspection = reassignedInspectionIds.Contains(existingInspection.Id);
+
+                    if ((!isReassignedInspection && (
+                            !string.Equals(existingInspection.Pja ?? string.Empty, newPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(existingInspection.NikPja ?? string.Empty, newNikPja ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(existingInspection.DepartemenPja ?? string.Empty, newDeptPja ?? string.Empty, StringComparison.OrdinalIgnoreCase))) ||
                         !string.Equals(existingInspection.Catatan ?? string.Empty, newCatatan ?? string.Empty, StringComparison.OrdinalIgnoreCase))
                     {
                         var realInspection = await _context.Inspections.FindAsync(new object[] { existingInspection.Id }, cancellationToken);
                         if (realInspection != null)
                         {
-                            realInspection.Pja = newPja;
-                            realInspection.NikPja = newNikPja;
-                            realInspection.DepartemenPja = newDeptPja;
+                            if (!isReassignedInspection)
+                            {
+                                realInspection.Pja = newPja;
+                                realInspection.NikPja = newNikPja;
+                                realInspection.DepartemenPja = newDeptPja;
+                            }
                             realInspection.Catatan = newCatatan;
                             hasInspectionChanges = true;
                         }
@@ -2017,9 +2050,9 @@ namespace MBS_SAP.Services
                             WHEN a.status IN ('Closed', 'Close', 'Selesai', 'Complete') THEN a.status
                             ELSE h.status_temuan 
                         END,
-                        a.pja = h.pja,
-                        a.nik_pja = h.nik_pja,
-                        a.departemen_pja = h.departemen_pja,
+                        a.pja = CASE WHEN a.reassigned_at IS NOT NULL THEN a.pja ELSE h.pja END,
+                        a.nik_pja = CASE WHEN a.reassigned_at IS NOT NULL THEN a.nik_pja ELSE h.nik_pja END,
+                        a.departemen_pja = CASE WHEN a.reassigned_at IS NOT NULL THEN a.departemen_pja ELSE h.departemen_pja END,
                         a.rencana_perbaikan = COALESCE(NULLIF(h.tindakan_perbaikan, ''), a.rencana_perbaikan),
                         a.perbaikan = COALESCE(NULLIF(h.perbaikan, ''), a.perbaikan),
                         a.foto_perbaikan = COALESCE(NULLIF(h.foto_perbaikan, ''), a.foto_perbaikan),
@@ -2035,9 +2068,11 @@ namespace MBS_SAP.Services
                     WHERE (h.tanggal >= {0} OR a.status <> h.status_temuan OR a.is_deleted <> h.is_deleted OR ISNULL(a.detil_temuan, '') IN ('Kondisi Tidak Aman', 'Tindakan Tidak Aman', ''))
                       AND (
                           a.status <> h.status_temuan OR
-                          ISNULL(a.pja, '') <> ISNULL(h.pja, '') OR
-                          ISNULL(a.nik_pja, '') <> ISNULL(h.nik_pja, '') OR
-                          ISNULL(a.departemen_pja, '') <> ISNULL(h.departemen_pja, '') OR
+                          (a.reassigned_at IS NULL AND (
+                              ISNULL(a.pja, '') <> ISNULL(h.pja, '') OR
+                              ISNULL(a.nik_pja, '') <> ISNULL(h.nik_pja, '') OR
+                              ISNULL(a.departemen_pja, '') <> ISNULL(h.departemen_pja, '')
+                          )) OR
                           (h.tindakan_perbaikan IS NOT NULL AND ISNULL(a.rencana_perbaikan, '') <> h.tindakan_perbaikan) OR
                           (h.perbaikan IS NOT NULL AND ISNULL(a.perbaikan, '') <> h.perbaikan) OR
                           (h.foto_perbaikan IS NOT NULL AND ISNULL(a.foto_perbaikan, '') <> h.foto_perbaikan) OR
@@ -2092,6 +2127,34 @@ namespace MBS_SAP.Services
             var companyKey = perusahaanId?.ToString() ?? "0";
             var timeKey = $"{waktu.Hours:D2}:{waktu.Minutes:D2}:{waktu.Seconds:D2}";
             return $"{NormalizeText(nik)}|{tanggal:yyyy-MM-dd}|{timeKey}|{NormalizeText(jenisInspeksi)}|{NormalizeText(lokasi)}|{companyKey}";
+        }
+
+        private async Task<(HashSet<int> HazardIds, HashSet<int> InspectionIds)> LoadReassignedItemIdsAsync(CancellationToken cancellationToken)
+        {
+            var reassignedItems = await _context.ActionPlans
+                .AsNoTracking()
+                .Where(a => !a.IsDeleted && a.ReassignedAt != null && a.ItemSap != null)
+                .Select(a => a.ItemSap!)
+                .ToListAsync(cancellationToken);
+
+            var hazardIds = new HashSet<int>();
+            var inspectionIds = new HashSet<int>();
+
+            foreach (var itemSap in reassignedItems)
+            {
+                if (itemSap.StartsWith("hazard:", StringComparison.OrdinalIgnoreCase)
+                    && int.TryParse(itemSap.Substring("hazard:".Length), out var hid))
+                {
+                    hazardIds.Add(hid);
+                }
+                else if (itemSap.StartsWith("inspection:", StringComparison.OrdinalIgnoreCase)
+                    && int.TryParse(itemSap.Substring("inspection:".Length), out var iid))
+                {
+                    inspectionIds.Add(iid);
+                }
+            }
+
+            return (hazardIds, inspectionIds);
         }
 
         private static string BuildCoachingKey(string nik, DateTime tanggal, TimeSpan waktu, string? tema)
