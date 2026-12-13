@@ -384,12 +384,14 @@ namespace MBS_SAP.Controllers
 
             if (string.IsNullOrEmpty(oldPassword) || string.IsNullOrEmpty(newPassword) || string.IsNullOrEmpty(confirmPassword))
             {
+                ViewData["CurrentPassword"] = oldPassword ?? "123456";
                 ViewData["Error"] = "Semua kolom wajib diisi!";
                 return View();
             }
 
             if (newPassword != confirmPassword)
             {
+                ViewData["CurrentPassword"] = oldPassword;
                 ViewData["Error"] = "Password baru dan konfirmasi password tidak cocok!";
                 return View();
             }
@@ -440,6 +442,7 @@ namespace MBS_SAP.Controllers
 
             if (!isOldValid)
             {
+                ViewData["CurrentPassword"] = overridePwd?.KataSandi ?? "123456";
                 ViewData["Error"] = "Password lama salah!";
                 return View();
             }
@@ -463,6 +466,9 @@ namespace MBS_SAP.Controllers
 
             await _context.SaveChangesAsync();
 
+            var authCache = HttpContext.RequestServices.GetService<Microsoft.Extensions.Caching.Memory.IMemoryCache>();
+            authCache?.Remove($"UserAuthActive_{userNrp}");
+
             // Re-sign in the user with the updated PasswordHash claim to keep current browser logged in
             if (User.Identity is ClaimsIdentity identity)
             {
@@ -483,6 +489,7 @@ namespace MBS_SAP.Controllers
                     });
             }
 
+            ViewData["CurrentPassword"] = newPassword;
             ViewData["Success"] = "Password berhasil diubah!";
             return View();
         }

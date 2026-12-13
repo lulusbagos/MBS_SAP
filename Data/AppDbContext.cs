@@ -73,7 +73,7 @@ namespace MBS_SAP.Data
 
             // Table mappings
             modelBuilder.Entity<PasswordOverride>()
-                .ToTable("tbl_m_pengguna_sandi")
+                .ToTable("tbl_m_pengguna_sandi", tb => tb.UseSqlOutputClause(false))
                 .HasKey(p => p.Nrp);
 
             modelBuilder.Entity<HazardReport>()
