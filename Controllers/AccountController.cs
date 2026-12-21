@@ -2,7 +2,9 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using MBS_SAP.Data;
 using MBS_SAP.Models;
 using System.Security.Claims;
@@ -18,17 +20,20 @@ namespace MBS_SAP.Controllers
         private readonly Microsoft.AspNetCore.Hosting.IWebHostEnvironment _webHostEnvironment;
         private readonly MBS_SAP.Services.ImageUploadService _imageUploadService;
         private readonly MBS_SAP.Services.PostgresReplicationService _replicationService;
+        private readonly IMemoryCache _cache;
 
         public AccountController(
             AppDbContext context, 
             Microsoft.AspNetCore.Hosting.IWebHostEnvironment webHostEnvironment, 
             MBS_SAP.Services.ImageUploadService imageUploadService,
-            MBS_SAP.Services.PostgresReplicationService replicationService)
+            MBS_SAP.Services.PostgresReplicationService replicationService,
+            IMemoryCache cache)
         {
             _context = context;
             _webHostEnvironment = webHostEnvironment;
             _imageUploadService = imageUploadService;
             _replicationService = replicationService;
+            _cache = cache;
         }
 
         [HttpGet]
@@ -59,12 +64,33 @@ namespace MBS_SAP.Controllers
         }
 
         [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        [EnableRateLimiting("LoginRateLimit")]
         public async Task<IActionResult> Login(string nrp, string password, string? returnUrl = null, bool rememberMe = false)
         {
             ViewData["HideHeader"] = true;
             ViewData["HideNav"] = true;
 
             nrp = (nrp ?? string.Empty).Trim();
+            var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            var lockoutKey = $"LoginLockout_{remoteIp}_{nrp.ToLowerInvariant()}";
+
+            if (_cache.TryGetValue(lockoutKey, out (int FailCount, DateTimeOffset? LockedUntil) lockoutState)
+                && lockoutState.LockedUntil.HasValue
+                && lockoutState.LockedUntil.Value > DateTimeOffset.UtcNow)
+            {
+                Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                ModelState.AddModelError("Nrp", "Terlalu banyak percobaan login gagal. Silakan coba lagi dalam 5 menit.");
+                return View();
+            }
+
+            void RecordFailedAttempt()
+            {
+                var nextCount = lockoutState.FailCount + 1;
+                DateTimeOffset? until = nextCount >= 5 ? DateTimeOffset.UtcNow.AddMinutes(5) : null;
+                _cache.Set(lockoutKey, (nextCount, until), TimeSpan.FromMinutes(5));
+            }
 
             if (string.IsNullOrEmpty(nrp))
             {
@@ -170,6 +196,7 @@ namespace MBS_SAP.Controllers
             // Wajib terdaftar di ONE DB MITRA
             if (karyawanMaster == null)
             {
+                RecordFailedAttempt();
                 ModelState.AddModelError("Nrp", "User tidak terdaftar.");
                 return View();
             }
@@ -177,12 +204,14 @@ namespace MBS_SAP.Controllers
             // Wajib berstatus aktif di ONE DB MITRA
             if (!karyawanMaster.StatusAktif)
             {
+                RecordFailedAttempt();
                 ModelState.AddModelError("Nrp", "Status karyawan nonaktif di OneDB EV. Silahkan hubungi HR perusahaan.");
                 return View();
             }
 
             if (!isValid)
             {
+                RecordFailedAttempt();
                 ModelState.AddModelError("Nrp", "Tidak bisa login karena password salah.");
                 return View();
             }
@@ -190,6 +219,7 @@ namespace MBS_SAP.Controllers
             // Cek perusahaan yang dikecualikan dari sistem SAP
             if (ExcludedCompanies.IsExcluded(karyawanMaster.IdPerusahaan))
             {
+                RecordFailedAttempt();
                 ModelState.AddModelError("Nrp", "Akun tidak dapat digunakan pada sistem ini.");
                 return View();
             }
@@ -294,6 +324,8 @@ namespace MBS_SAP.Controllers
                 CookieAuthenticationDefaults.AuthenticationScheme,
                 new ClaimsPrincipal(claimsIdentity),
                 authProperties);
+
+            _cache.Remove(lockoutKey);
 
             // Update or Insert AppUser (Login History)
             if (existingAppUser == null)

@@ -473,7 +473,6 @@ namespace MBS_SAP.Controllers
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[ERROR-INSPECTION-SUBMIT] {ex.Message} \n {ex.StackTrace}");
                 var fullErr = $"Gagal menyimpan Laporan Inspeksi: {ex.Message}";
                 if (ex.InnerException != null)
                 {

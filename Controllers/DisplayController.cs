@@ -3825,9 +3825,9 @@ namespace MBS_SAP.Controllers
                     statistics = statistics
                 });
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                return StatusCode(500, new { success = false, error = ex.Message, stackTrace = ex.StackTrace });
+                return StatusCode(500, new { success = false, error = "Terjadi kesalahan internal saat memuat data." });
             }
         }
 

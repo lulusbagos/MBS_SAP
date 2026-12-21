@@ -223,7 +223,6 @@ namespace MBS_SAP.Controllers
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[ERROR-SAFETYTALK-SUBMIT] {ex.Message} \n {ex.StackTrace}");
                 var fullErr = $"Gagal menyimpan Safety Talk: {ex.Message}";
                 if (ex.InnerException != null)
                 {

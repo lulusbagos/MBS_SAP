@@ -10,6 +10,8 @@ using Microsoft.Extensions.FileProviders;
 using System.IO;
 using System.IO.Compression;
 using System.Security.Claims;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Caching.Memory;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -74,6 +76,43 @@ builder.Services.AddHsts(options =>
     options.MaxAge = TimeSpan.FromDays(365);
 });
 
+// Configure Antiforgery, Session, and Rate Limiter
+builder.Services.AddAntiforgery(options =>
+{
+    options.HeaderName = "RequestVerificationToken";
+    options.Cookie.Name = ".MBS_SAP.Antiforgery";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Lax;
+    options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+});
+
+builder.Services.AddSession(options =>
+{
+    options.Cookie.Name = ".MBS_SAP.Session";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Lax;
+    options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+    options.Cookie.IsEssential = true;
+});
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("LoginRateLimit", httpContext =>
+    {
+        var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: remoteIp,
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
+});
+
 // Register DbContext with SQL Server
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 builder.Services.AddDbContext<AppDbContext>(options =>
@@ -99,6 +138,7 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         options.AccessDeniedPath = "/Account/AccessDenied";
         options.LogoutPath = "/Account/Logout";
         options.ExpireTimeSpan = TimeSpan.FromHours(12);
+        options.Cookie.HttpOnly = true;
         options.Cookie.SameSite = SameSiteMode.Lax;
         options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
         options.Events = new CookieAuthenticationEvents
@@ -148,10 +188,9 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
                         }
                     }
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
                     // Catch DB hiccups so logged in users are not forcefully signed out on domain
-                    Console.WriteLine($"[Auth] OnValidatePrincipal warning: {ex.Message}");
                 }
             }
         };
@@ -210,6 +249,7 @@ app.UseResponseCompression(); // Must be before UseStaticFiles
 app.UseStaticFiles();
 
 app.UseRouting();
+app.UseRateLimiter();
 
 var externalFilesPath = @"C:\MinePermitFiles\MBS";
 if (!Directory.Exists(externalFilesPath))
@@ -222,7 +262,78 @@ app.UseStaticFiles(new StaticFileOptions
     RequestPath = "/uploads"
 });
 
+app.UseSession();
 app.UseAuthentication();
+
+// Authenticated Cache-Control & Same-Origin CSRF Guard Middleware
+app.Use(async (context, next) =>
+{
+    var path = context.Request.Path.Value ?? string.Empty;
+    bool isStaticAsset = path.StartsWith("/uploads/", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/css/", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/js/", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/lib/", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/images/", StringComparison.OrdinalIgnoreCase);
+
+    if (!isStaticAsset && context.User?.Identity?.IsAuthenticated == true)
+    {
+        context.Response.OnStarting(() =>
+        {
+            context.Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+            context.Response.Headers["Pragma"] = "no-cache";
+            context.Response.Headers["Expires"] = "0";
+            return Task.CompletedTask;
+        });
+    }
+
+    // Same-Origin CSRF Guard for state-changing non-mobile-API requests
+    var method = context.Request.Method;
+    bool isStateChanging = HttpMethods.IsPost(method)
+        || HttpMethods.IsPut(method)
+        || HttpMethods.IsDelete(method)
+        || HttpMethods.IsPatch(method);
+
+    if (isStateChanging && !path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
+    {
+        var secFetchSite = context.Request.Headers["Sec-Fetch-Site"].ToString();
+        if (string.Equals(secFetchSite, "cross-site", StringComparison.OrdinalIgnoreCase))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await context.Response.WriteAsync("Forbidden: Cross-site request blocked.");
+            return;
+        }
+
+        var expectedHost = context.Request.Host.Host;
+        var origin = context.Request.Headers["Origin"].ToString();
+        if (!string.IsNullOrEmpty(origin))
+        {
+            if (!Uri.TryCreate(origin, UriKind.Absolute, out var originUri) ||
+                !string.Equals(originUri.Host, expectedHost, StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await context.Response.WriteAsync("Forbidden: Cross-origin request blocked.");
+                return;
+            }
+        }
+        else
+        {
+            var referer = context.Request.Headers["Referer"].ToString();
+            if (!string.IsNullOrEmpty(referer))
+            {
+                if (!Uri.TryCreate(referer, UriKind.Absolute, out var refererUri) ||
+                    !string.Equals(refererUri.Host, expectedHost, StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    await context.Response.WriteAsync("Forbidden: Cross-origin referer blocked.");
+                    return;
+                }
+            }
+        }
+    }
+
+    await next();
+});
+
 app.UseAuthorization();
 
 app.MapControllerRoute(

@@ -1152,19 +1152,10 @@ namespace MBS_SAP.Controllers
         {
             if (!HasAccess()) return Unauthorized();
 
-            if (file == null || file.Length == 0)
+            var docCheck = MBS_SAP.Services.FileUploadValidator.ValidateDocument(file, ".xlsx");
+            if (!docCheck.IsValid)
             {
-                return BadRequest(new { success = false, message = "Silakan pilih file Excel (.xlsx) terlebih dahulu." });
-            }
-
-            if (!file.FileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
-            {
-                return BadRequest(new { success = false, message = "Format file harus berupa Excel (.xlsx)." });
-            }
-
-            if (file.Length > 15 * 1024 * 1024)
-            {
-                return BadRequest(new { success = false, message = "Ukuran file maksimal adalah 15 MB." });
+                return BadRequest(new { success = false, message = docCheck.Error });
             }
 
             var accessibleCompanyIds = await GetUserAccessibleCompanyIdsAsync();

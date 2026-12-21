@@ -438,19 +438,26 @@ namespace MBS_SAP.Controllers
                 // Handle file upload if provided
                 if (excelFile != null && excelFile.Length > 0)
                 {
-                    var uploadsFolder = Path.Combine(_env.WebRootPath, "uploads", "bbs_documents");
+                    var docCheck = MBS_SAP.Services.FileUploadValidator.ValidateDocument(excelFile);
+                    if (!docCheck.IsValid)
+                    {
+                        TempData["ErrorMessage"] = docCheck.Error;
+                        return RedirectToAction(nameof(Index));
+                    }
+
+                    var uploadsFolder = MBS_SAP.Services.FileUploadValidator.EnsureSafePath(_env.WebRootPath, "uploads", "bbs_documents");
                     if (!Directory.Exists(uploadsFolder)) Directory.CreateDirectory(uploadsFolder);
 
-                    var cleanFileName = Path.GetFileName(excelFile.FileName);
-                    var filePath = Path.Combine(uploadsFolder, cleanFileName);
+                    var safeFileName = MBS_SAP.Services.FileUploadValidator.CreateSafeFileName(docCheck.Extension, "bbs");
+                    var filePath = MBS_SAP.Services.FileUploadValidator.EnsureSafePath(uploadsFolder, safeFileName);
 
-                    using (var stream = new FileStream(filePath, FileMode.Create))
+                    using (var stream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None))
                     {
                         await excelFile.CopyToAsync(stream);
                     }
 
-                    model.FileName = cleanFileName;
-                    model.FileUrl = $"/uploads/bbs_documents/{cleanFileName}";
+                    model.FileName = Path.GetFileName(excelFile.FileName);
+                    model.FileUrl = $"/uploads/bbs_documents/{safeFileName}";
                 }
 
                 if (model.Id > 0)

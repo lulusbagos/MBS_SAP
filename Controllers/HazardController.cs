@@ -390,7 +390,6 @@ namespace MBS_SAP.Controllers
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[ERROR-HAZARD-SUBMIT] {ex.Message} \n {ex.StackTrace}");
                 var fullErr = $"Gagal menyimpan Laporan Hazard: {ex.Message}";
                 if (ex.InnerException != null)
                 {

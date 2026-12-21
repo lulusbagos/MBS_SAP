@@ -1,8 +1,10 @@
+@inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="csrf-token" content="@Antiforgery.GetAndStoreTokens(Context).RequestToken" />
     <title>@ViewData["Title"] - INDEXIM Safety Accountability Program</title>
     
     <!-- Google Fonts -->
@@ -26,6 +28,21 @@
         window.fetch = function(input, init) {
             if (typeof input === 'string' && input.startsWith('/')) {
                 input = window.baseUrl + input.substring(1);
+            }
+            init = init || {};
+            const method = (init.method || 'GET').toUpperCase();
+            if (!['GET', 'HEAD', 'OPTIONS', 'TRACE'].includes(method)) {
+                const tokenMeta = document.querySelector('meta[name="csrf-token"]');
+                const csrfToken = tokenMeta ? tokenMeta.getAttribute('content') : '';
+                if (csrfToken) {
+                    if (init.headers instanceof Headers) {
+                        if (!init.headers.has('RequestVerificationToken')) {
+                            init.headers.set('RequestVerificationToken', csrfToken);
+                        }
+                    } else {
+                        init.headers = Object.assign({ 'RequestVerificationToken': csrfToken }, init.headers || {});
+                    }
+                }
             }
             return originalFetch(input, init);
         };
@@ -279,6 +296,20 @@
     </div>
 
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
+    <script>
+        if (window.jQuery) {
+            $.ajaxSetup({
+                beforeSend: function (xhr, settings) {
+                    if (!/^(GET|HEAD|OPTIONS|TRACE)$/i.test(settings.type)) {
+                        var token = $('meta[name="csrf-token"]').attr('content');
+                        if (token) {
+                            xhr.setRequestHeader('RequestVerificationToken', token);
+                        }
+                    }
+                }
+            });
+        }
+    </script>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
     <script src="~/js/site.js" asp-append-version="true"></script>
     <script>

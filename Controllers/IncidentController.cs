@@ -134,8 +134,8 @@ namespace MBS_SAP.Controllers
             var baseQuery = _context.IncidentNewsList
                 .Where(i => i.IsPublished && 
                             i.NikPembuat != "SYSTEM" && 
-                            !i.DibuatOleh.Contains("System Import Excel") && 
-                            i.Konten.Length >= 15);
+                            (i.DibuatOleh == null || !i.DibuatOleh.Contains("System Import Excel")) && 
+                            (i.IsBanner || i.Konten.Length >= 15));
 
             int countAll = await baseQuery.CountAsync();
             int countBanner = await baseQuery.Where(i => i.IsBanner).CountAsync();
@@ -372,20 +372,14 @@ namespace MBS_SAP.Controllers
                 return RedirectToAction("Index");
             }
 
-            if (excelFile == null || excelFile.Length == 0)
+            var docCheck = MBS_SAP.Services.FileUploadValidator.ValidateDocument(excelFile, ".xlsx", ".csv");
+            if (!docCheck.IsValid)
             {
-                TempData["ErrorMessage"] = "File Excel wajib diunggah.";
+                TempData["ErrorMessage"] = docCheck.Error;
                 return RedirectToAction(nameof(Create));
             }
-
-            var fileName = excelFile.FileName ?? string.Empty;
-            var isXlsx = fileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase);
-            var isCsv = fileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase);
-            if (!isXlsx && !isCsv)
-            {
-                TempData["ErrorMessage"] = "Format file harus .xlsx atau .csv";
-                return RedirectToAction(nameof(Create));
-            }
+            var isXlsx = docCheck.Extension == ".xlsx";
+            var isCsv = docCheck.Extension == ".csv";
 
             try
             {
@@ -793,8 +787,8 @@ namespace MBS_SAP.Controllers
             string? kategori,
             int? perusahaanId,
             IFormFile? gambar,
-            bool isBanner = true,
-            bool isUpdate = true,
+            bool isBanner = false,
+            bool isUpdate = false,
             int bannerUrutan = 0)
         {
             if (!IsAdmin()) return Forbid();
@@ -849,8 +843,8 @@ namespace MBS_SAP.Controllers
             string? kategori,
             int? perusahaanId,
             IFormFile? gambar,
-            bool isBanner = true,
-            bool isUpdate = true,
+            bool isBanner = false,
+            bool isUpdate = false,
             int bannerUrutan = 0,
             bool isPublished = true)
         {
@@ -879,7 +873,10 @@ namespace MBS_SAP.Controllers
             banner.Lokasi = string.IsNullOrWhiteSpace(lokasi) ? "Area Operasional" : Truncate(lokasi.Trim(), 150);
             banner.TanggalKejadian = tanggalKejadian ?? banner.TanggalKejadian ?? DateTime.Now;
             banner.Kategori = string.IsNullOrWhiteSpace(kategori) ? banner.Kategori : CanonicalizeIncidentCategory(kategori) ?? "Banner Informasi";
-            banner.PerusahaanId = perusahaanId;
+            if (perusahaanId.HasValue)
+            {
+                banner.PerusahaanId = perusahaanId;
+            }
             banner.IsBanner = isBanner;
             banner.IsUpdate = isUpdate;
             banner.BannerUrutan = bannerUrutan;

@@ -277,13 +277,7 @@ namespace MBS_SAP.Controllers
                     .Where(o => !o.IsDeleted && o.Nik == userNik && o.CreatedAt >= lookbackDate);
 
                 // Performa tinggi: Menggunakan CountAsync secara langsung daripada GroupBy(1) yang menghasilkan subquery SQL kompleks dan lambat.
-                Console.WriteLine($"[DEBUG-HOME] userNik: {userNik}");
-                Console.WriteLine($"[DEBUG-HOME] startOfMonth: {startOfMonth:yyyy-MM-dd HH:mm:ss}");
-                Console.WriteLine($"[DEBUG-HOME] endOfMonth: {endOfMonth:yyyy-MM-dd HH:mm:ss}");
-                Console.WriteLine($"[DEBUG-HOME] lookbackDate: {lookbackDate:yyyy-MM-dd HH:mm:ss}");
-                
                 int thisMonthHazardsCount = await hazardQuery.Where(h => h.Tanggal >= startOfMonth && h.Tanggal <= endOfMonth).Select(h => new { h.Tanggal, h.Waktu, h.Lokasi }).Distinct().CountAsync();
-                Console.WriteLine($"[DEBUG-HOME] thisMonthHazardsCount: {thisMonthHazardsCount}");
                 
                 int openHazardsCount = await hazardQuery.Where(h => h.StatusTemuan == "Open").Select(h => new { h.Tanggal, h.Waktu, h.Lokasi }).Distinct().CountAsync();
                 int closedHazardsCount = await hazardQuery.Where(h => h.StatusTemuan == "Closed").Select(h => new { h.Tanggal, h.Waktu, h.Lokasi }).Distinct().CountAsync();
