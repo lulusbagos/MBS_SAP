@@ -22,6 +22,15 @@ namespace MBS_SAP.Services
         public Dictionary<DateTime, string> DailyCategories { get; set; } = new();
     }
 
+    public class IndeximRosterCycleInfo
+    {
+        public string Nik { get; set; } = string.Empty;
+        public DateTime? AwalDinas { get; set; }
+        public DateTime? AkhirDinas { get; set; }
+        public DateTime? AwalCuti { get; set; }
+        public DateTime? AkhirCuti { get; set; }
+    }
+
     /// <summary>
     /// Service terisolasi KHUSUS untuk karyawan PT INDEXIM COALINDO (id_perusahaan = 1).
     /// Menarik dan mengagregasi data roster harian dari [DB_ONE].[dbo].[tbl_m_roster_detail].
@@ -55,9 +64,11 @@ namespace MBS_SAP.Services
         }
 
         public string GetCacheKey(int year, int month) => $"IndeximRosterSummaries_{year}_{month}";
+        public string GetCycleCacheKey(DateTime refDate) => $"IndeximRosterCycles_{refDate:yyyyMMdd}";
 
         public void InvalidateCache(int? year = null, int? month = null)
         {
+            _cache.Remove(GetCycleCacheKey(DateTime.Today));
             if (year.HasValue && month.HasValue)
             {
                 _cache.Remove(GetCacheKey(year.Value, month.Value));
@@ -187,6 +198,150 @@ namespace MBS_SAP.Services
                 return summary;
             }
             return null;
+        }
+
+        /// <summary>
+        /// Menghitung rentang tanggal Dinas (Onsite) & Cuti Roster (Offsite) dari DB_ONE
+        /// dalam jendela +/- 60 hari sekitar referenceDate agar tampilan Dinas/Cuti di MBS
+        /// selalu akurat mengikuti OneDB (termasuk periode lintas bulan).
+        /// </summary>
+        public async Task<Dictionary<string, IndeximRosterCycleInfo>> GetIndeximRosterCyclesAsync(DateTime referenceDate)
+        {
+            var refDay = referenceDate.Date;
+            var cacheKey = GetCycleCacheKey(refDay);
+            if (_cache.TryGetValue(cacheKey, out Dictionary<string, IndeximRosterCycleInfo>? cached) && cached != null)
+            {
+                return cached;
+            }
+
+            var result = new Dictionary<string, IndeximRosterCycleInfo>(StringComparer.OrdinalIgnoreCase);
+            var connStr = _configuration.GetConnectionString("DefaultConnection");
+            if (string.IsNullOrEmpty(connStr)) return result;
+
+            var windowStart = refDay.AddDays(-60);
+            var windowEnd = refDay.AddDays(60);
+
+            try
+            {
+                using var conn = new SqlConnection(connStr);
+                await conn.OpenAsync();
+
+                const string sql = @"
+                    SELECT r.nik, r.working_date, ISNULL(r.status, '') AS status, ISNULL(k.kategori, '') AS kategori
+                    FROM DB_ONE.dbo.tbl_m_roster_detail r WITH (NOLOCK)
+                    LEFT JOIN (
+                        SELECT kode, MAX(kategori) AS kategori
+                        FROM DB_ONE.dbo.tbl_m_roster_keterangan WITH (NOLOCK)
+                        GROUP BY kode
+                    ) k ON r.status = k.kode
+                    WHERE r.working_date >= @windowStart AND r.working_date <= @windowEnd
+                      AND r.nik IS NOT NULL AND r.nik <> ''
+                    ORDER BY r.nik, r.working_date;
+                ";
+
+                var rawByNik = new Dictionary<string, List<(DateTime Date, string Status, string Kategori)>>(StringComparer.OrdinalIgnoreCase);
+                using (var cmd = new SqlCommand(sql, conn))
+                {
+                    cmd.CommandTimeout = 45;
+                    cmd.Parameters.Add("@windowStart", SqlDbType.Date).Value = windowStart;
+                    cmd.Parameters.Add("@windowEnd", SqlDbType.Date).Value = windowEnd;
+
+                    using var reader = await cmd.ExecuteReaderAsync();
+                    while (await reader.ReadAsync())
+                    {
+                        var nik = reader.GetString(0).Trim();
+                        var dt = reader.GetDateTime(1).Date;
+                        var st = reader.GetString(2).Trim();
+                        var kat = reader.GetString(3).Trim();
+                        if (!rawByNik.TryGetValue(nik, out var list))
+                        {
+                            list = new List<(DateTime, string, string)>();
+                            rawByNik[nik] = list;
+                        }
+                        list.Add((dt, st, kat));
+                    }
+                }
+
+                foreach (var kv in rawByNik)
+                {
+                    var days = kv.Value;
+                    // Build contiguous runs of Cuti (status contains Roster/Cuti/Travel) vs Dinas
+                    var runs = new List<(bool IsCuti, DateTime Start, DateTime End)>();
+                    foreach (var d in days)
+                    {
+                        bool isCuti = d.Status.Contains("Roster", StringComparison.OrdinalIgnoreCase)
+                            || d.Status.Contains("Cuti", StringComparison.OrdinalIgnoreCase)
+                            || d.Status.Contains("Travel", StringComparison.OrdinalIgnoreCase);
+                        if (runs.Count == 0 || runs[^1].IsCuti != isCuti || (d.Date - runs[^1].End).TotalDays > 1)
+                        {
+                            runs.Add((isCuti, d.Date, d.Date));
+                        }
+                        else
+                        {
+                            runs[^1] = (isCuti, runs[^1].Start, d.Date);
+                        }
+                    }
+
+                    var dinasRuns = runs.Where(x => !x.IsCuti).ToList();
+                    var cutiRuns = runs.Where(x => x.IsCuti).ToList();
+
+                    (DateTime Start, DateTime End)? chosenDinas = null;
+                    (DateTime Start, DateTime End)? chosenCuti = null;
+
+                    var activeCuti = cutiRuns.FirstOrDefault(x => x.Start <= refDay && x.End >= refDay);
+                    var activeDinas = dinasRuns.FirstOrDefault(x => x.Start <= refDay && x.End >= refDay);
+
+                    if (activeCuti.Start != default)
+                    {
+                        chosenCuti = (activeCuti.Start, activeCuti.End);
+                        var prevDinas = dinasRuns.LastOrDefault(x => x.End < activeCuti.Start);
+                        if (prevDinas.Start != default) chosenDinas = (prevDinas.Start, prevDinas.End);
+                    }
+                    else if (activeDinas.Start != default)
+                    {
+                        chosenDinas = (activeDinas.Start, activeDinas.End);
+                        var nextCuti = cutiRuns.FirstOrDefault(x => x.Start > activeDinas.End);
+                        if (nextCuti.Start != default)
+                        {
+                            chosenCuti = (nextCuti.Start, nextCuti.End);
+                        }
+                        else
+                        {
+                            var prevCuti = cutiRuns.LastOrDefault(x => x.End < activeDinas.Start);
+                            if (prevCuti.Start != default) chosenCuti = (prevCuti.Start, prevCuti.End);
+                        }
+                    }
+                    else
+                    {
+                        if (dinasRuns.Count > 0) chosenDinas = (dinasRuns[^1].Start, dinasRuns[^1].End);
+                        if (cutiRuns.Count > 0) chosenCuti = (cutiRuns[^1].Start, cutiRuns[^1].End);
+                    }
+
+                    result[kv.Key] = new IndeximRosterCycleInfo
+                    {
+                        Nik = kv.Key,
+                        AwalDinas = chosenDinas?.Start,
+                        AkhirDinas = chosenDinas?.End,
+                        AwalCuti = chosenCuti?.Start,
+                        AkhirCuti = chosenCuti?.End
+                    };
+                }
+
+                _cache.Set(cacheKey, result, TimeSpan.FromHours(4));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "IndeximRosterService: Error computing roster cycles from DB_ONE.");
+            }
+
+            return result;
+        }
+
+        public async Task<IndeximRosterCycleInfo?> GetEmployeeIndeximRosterCycleAsync(string nik, DateTime referenceDate)
+        {
+            if (string.IsNullOrWhiteSpace(nik)) return null;
+            var cycles = await GetIndeximRosterCyclesAsync(referenceDate);
+            return cycles.TryGetValue(nik.Trim(), out var info) ? info : null;
         }
     }
 }

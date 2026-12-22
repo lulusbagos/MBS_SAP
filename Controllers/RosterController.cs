@@ -251,6 +251,7 @@ namespace MBS_SAP.Controllers
 
             var today = DateTime.Today;
             var indeximRosterSummaries = await _indeximRosterService.GetIndeximRosterSummariesAsync(today.Year, today.Month);
+            var indeximRosterCycles = await _indeximRosterService.GetIndeximRosterCyclesAsync(today);
 
             var mappedList = allFilteredUsers.Select(u => {
                 var hasRoster = latestRostersMap.TryGetValue(u.Nik, out var r);
@@ -317,6 +318,18 @@ namespace MBS_SAP.Controllers
                 int defaultOnsite = (hasMitra && m!.HariOnsite.HasValue) ? m.HariOnsite.Value : 42;
                 int defaultOffsite = (hasMitra && m!.HariOffsite.HasValue) ? m.HariOffsite.Value : 14;
 
+                MBS_SAP.Services.IndeximRosterCycleInfo? oneCycle = null;
+                bool useOneCycle = hasOneData
+                    && !string.Equals(tipeRoster, "TUGAS", StringComparison.OrdinalIgnoreCase)
+                    && indeximRosterCycles.TryGetValue(u.Nik, out oneCycle)
+                    && oneCycle != null
+                    && (oneCycle.AwalDinas.HasValue || oneCycle.AwalCuti.HasValue);
+
+                DateTime? dispAwalDinas = useOneCycle ? oneCycle!.AwalDinas : (hasRoster ? r!.AwalDinas : null);
+                DateTime? dispAkhirDinas = useOneCycle ? oneCycle!.AkhirDinas : (hasRoster ? r!.AkhirDinas : null);
+                DateTime? dispAwalCuti = useOneCycle ? oneCycle!.AwalCuti : (hasRoster ? r!.AwalCuti : null);
+                DateTime? dispAkhirCuti = useOneCycle ? oneCycle!.AkhirCuti : (hasRoster ? r!.AkhirCuti : null);
+
                 return new {
                     karyawanId = u.KaryawanId,
                     nik = u.Nik,
@@ -332,14 +345,14 @@ namespace MBS_SAP.Controllers
                     oneWorkDays = hasOneData ? oneSum!.WorkDays : 0,
                     oneOffDays = hasOneData ? oneSum!.OffDays : 0,
                     rosterId = hasRoster ? (int?)r!.Id : null,
-                    awalDinas = hasRoster ? r!.AwalDinas.ToString("yyyy-MM-dd") : "",
-                    akhirDinas = hasRoster ? r!.AkhirDinas.ToString("yyyy-MM-dd") : "",
-                    awalCuti = hasRoster ? r!.AwalCuti.ToString("yyyy-MM-dd") : "",
-                    akhirCuti = hasRoster ? r!.AkhirCuti.ToString("yyyy-MM-dd") : "",
-                    awalDinasFormatted = hasRoster ? r!.AwalDinas.ToString("dd MMM yyyy") : "-",
-                    akhirDinasFormatted = hasRoster ? r!.AkhirDinas.ToString("dd MMM yyyy") : "-",
-                    awalCutiFormatted = hasRoster ? r!.AwalCuti.ToString("dd MMM yyyy") : "-",
-                    akhirCutiFormatted = hasRoster ? r!.AkhirCuti.ToString("dd MMM yyyy") : "-",
+                    awalDinas = dispAwalDinas.HasValue ? dispAwalDinas.Value.ToString("yyyy-MM-dd") : "",
+                    akhirDinas = dispAkhirDinas.HasValue ? dispAkhirDinas.Value.ToString("yyyy-MM-dd") : "",
+                    awalCuti = dispAwalCuti.HasValue ? dispAwalCuti.Value.ToString("yyyy-MM-dd") : "",
+                    akhirCuti = dispAkhirCuti.HasValue ? dispAkhirCuti.Value.ToString("yyyy-MM-dd") : "",
+                    awalDinasFormatted = dispAwalDinas.HasValue ? dispAwalDinas.Value.ToString("dd MMM yyyy") : "-",
+                    akhirDinasFormatted = dispAkhirDinas.HasValue ? dispAkhirDinas.Value.ToString("dd MMM yyyy") : "-",
+                    awalCutiFormatted = dispAwalCuti.HasValue ? dispAwalCuti.Value.ToString("dd MMM yyyy") : "-",
+                    akhirCutiFormatted = dispAkhirCuti.HasValue ? dispAkhirCuti.Value.ToString("dd MMM yyyy") : "-",
                     keterangan = hasRoster ? (r!.Keterangan ?? "") : "",
                     defaultPattern = $"{defaultOnsite} : {defaultOffsite}",
                     defaultOnsite = defaultOnsite,

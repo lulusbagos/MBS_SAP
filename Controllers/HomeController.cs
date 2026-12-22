@@ -109,7 +109,27 @@ namespace MBS_SAP.Controllers
                 }
 
                 // Smart prefilling of roster dates in the form
-                if (latestRoster != null)
+                MBS_SAP.Services.IndeximRosterCycleInfo? oneCycle = null;
+                if (stats.HasOneRoster && !string.IsNullOrEmpty(userNik))
+                {
+                    oneCycle = await _indeximRosterService.GetEmployeeIndeximRosterCycleAsync(userNik, DateTime.Today);
+                }
+
+                bool isRunningTugas = latestRoster != null
+                    && string.Equals(latestRoster.TipeRoster, "TUGAS", StringComparison.OrdinalIgnoreCase)
+                    && latestRoster.AkhirCuti >= DateTime.Today;
+
+                if (oneCycle != null && !isRunningTugas && (oneCycle.AwalDinas.HasValue || oneCycle.AwalCuti.HasValue))
+                {
+                    stats.RosterAwalDinas = oneCycle.AwalDinas?.ToString("yyyy-MM-dd") ?? string.Empty;
+                    stats.RosterAkhirDinas = oneCycle.AkhirDinas?.ToString("yyyy-MM-dd") ?? string.Empty;
+                    stats.RosterAwalCuti = oneCycle.AwalCuti?.ToString("yyyy-MM-dd") ?? string.Empty;
+                    stats.RosterAkhirCuti = oneCycle.AkhirCuti?.ToString("yyyy-MM-dd") ?? string.Empty;
+                    stats.RosterTipe = "REGULER";
+                    stats.RosterKeterangan = "Sync ONE DB";
+                    stats.IsEditMode = false;
+                }
+                else if (latestRoster != null)
                 {
                     if (latestRoster.AkhirCuti >= DateTime.Today)
                     {
