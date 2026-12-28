@@ -6,6 +6,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Data.SqlClient;
 using MBS_SAP.Data;
 using MBS_SAP.Models;
+using MBS_SAP.Services;
 using System;
 using System.Linq;
 using System.Threading.Tasks;
@@ -23,6 +24,7 @@ namespace MBS_SAP.Controllers
         private readonly IMemoryCache _cache;
         private readonly IConfiguration _configuration;
         private readonly IHttpClientFactory _httpClientFactory;
+        private readonly EwsArgatechService _ewsArgatechService;
         private const string Display1PerfCacheKey = "CACHE_DISPLAY1_PERF_V1";
         private const string Display2CacheKey = "CACHE_DISPLAY2_DATA_V1";
         private const string DisplayFeedCacheKey = "CACHE_DISPLAY_FEED_V1";
@@ -40,7 +42,6 @@ namespace MBS_SAP.Controllers
             new() { No = 4, UniqueId = "D3_Sekatan", ExtensoId = "S_D3", Area = "T6", Location = "T6_LW_South", N = 115130, E = 573079 },
             new() { No = 5, UniqueId = "MU_Mess GPE (GAM)", ExtensoId = "MU_IC02A", Area = "GAM", Location = "Mess GPE", N = 120205, E = 577446 },
             new() { No = 6, UniqueId = "D1_Mess GPE", ExtensoId = "S_D1", Area = "GAM", Location = "Mess GPE", N = 120120, E = 577485 },
-            new() { No = 7, UniqueId = "D3_Mess GPE", ExtensoId = "S_D3", Area = "GAM", Location = "Mess GPE", N = 120178, E = 577340 },
             new() { No = 8, UniqueId = "MU_KM17_Hauling", ExtensoId = "MU_IC03A", Area = "HAULING", Location = "KM_17_H", N = 100866, E = 586640 },
             new() { No = 9, UniqueId = "D3_KM15_H", ExtensoId = "S_D3", Area = "HAULING", Location = "KM_15_H", N = 100783, E = 587630 },
             new() { No = 10, UniqueId = "MU_IC01_T4 KPP", ExtensoId = "MU_IC01", Area = "T4", Location = "T4 HW", N = 115728, E = 571453 },
@@ -60,6 +61,14 @@ namespace MBS_SAP.Controllers
             new() { No = 24, UniqueId = "D2_PE_HW", ExtensoId = "S_D2", Area = "PE", Location = "PE_HW", N = 113030, E = 574424 },
             new() { No = 25, UniqueId = "D3_PE_HW", ExtensoId = "S_D3", Area = "PE", Location = "PE_HW", N = 112927, E = 574389 },
         };
+
+        private static bool IsExcludedExtensometerSensor(int? sensorId, string? sensorName)
+        {
+            if (sensorId == 1371) return true;
+            var name = (sensorName ?? string.Empty).Trim();
+            return name.Equals("D3 - Mess GPE", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("D3_Mess GPE", StringComparison.OrdinalIgnoreCase);
+        }
 
         private static SlopeSensorCoordDto? MatchExtensometerCoord(string deviceName, string sensorName, string sensorCode)
         {
@@ -85,12 +94,13 @@ namespace MBS_SAP.Controllers
             return ExtensometerMasterCoordinates.FirstOrDefault(c => sCode.Equals(c.ExtensoId, StringComparison.OrdinalIgnoreCase));
         }
 
-        public DisplayController(AppDbContext context, IMemoryCache cache, IConfiguration configuration, IHttpClientFactory httpClientFactory)
+        public DisplayController(AppDbContext context, IMemoryCache cache, IConfiguration configuration, IHttpClientFactory httpClientFactory, EwsArgatechService ewsArgatechService)
         {
             _context = context;
             _cache = cache;
             _configuration = configuration;
             _httpClientFactory = httpClientFactory;
+            _ewsArgatechService = ewsArgatechService;
         }
 
         [Route("")]
@@ -134,6 +144,15 @@ namespace MBS_SAP.Controllers
             return View();
         }
 
+        [HttpGet("/Display5/SyncDb")]
+        public async Task<IActionResult> SyncDisplay5ToDb()
+        {
+            string connStr = _configuration.GetConnectionString("XtensConnection") ?? "";
+            var res = await _ewsArgatechService.SyncToDbXtensAsync(connStr, SlopeDisplacementCriticalThresholdMm);
+            _cache.Remove(Display5CacheKey);
+            return Ok(new { res.Success, res.DevicesSynced, res.ReadingsInserted, res.Message });
+        }
+
         [HttpGet("GetDisplay5Data")]
         [HttpGet("/Display5/GetData")]
         [ResponseCache(Duration = 10, Location = ResponseCacheLocation.Any)]
@@ -154,13 +173,34 @@ namespace MBS_SAP.Controllers
 
                 bool apiConnected = false;
                 string dataSource = "Direct SQL Server (DB_Xtens 172.16.1.93)";
+                string ewsMessage = string.Empty;
                 var devicesDict = new Dictionary<int, SlopeDeviceDto>();
                 var rawSensors = new List<SlopeSensorRawDto>();
                 var alerts = new List<SlopeAlertDto>();
                 var hourlyTrends = new List<SlopeHourlyTrendDto>();
 
-                // 1. Coba hubungi REST API FastAPI jika diaktifkan dan tidak sedang offline
-                if (enableRestApi && !string.IsNullOrWhiteSpace(apiBaseUrl) && DateTime.UtcNow >= _apiOfflineUntil)
+                // 0. Prioritas Utama: Ambil data langsung dari https://ews.argatech.com/ jika kredensial sudah dikonfigurasi
+                if (_ewsArgatechService.IsConfigured)
+                {
+                    var ewsResult = await _ewsArgatechService.FetchLiveDataAsync(MatchExtensometerCoord, SlopeDisplacementCriticalThresholdMm);
+                    ewsMessage = ewsResult.Message;
+                    if (ewsResult.Success && ewsResult.Devices.Count > 0)
+                    {
+                        apiConnected = true;
+                        dataSource = "EWS Argatech LIVE (ews.argatech.com)";
+                        foreach (var d in ewsResult.Devices) devicesDict[d.DeviceId] = d;
+                        rawSensors.AddRange(ewsResult.RawSensors);
+                        alerts.AddRange(ewsResult.Alerts);
+                        hourlyTrends.AddRange(ewsResult.HourlyTrends);
+                    }
+                }
+                else
+                {
+                    ewsMessage = "Kredensial EwsArgatech belum diisi di appsettings.json.";
+                }
+
+                // 1. Coba hubungi REST API FastAPI jika EWS Argatech tidak aktif & REST API diaktifkan
+                if (!apiConnected && enableRestApi && !string.IsNullOrWhiteSpace(apiBaseUrl) && DateTime.UtcNow >= _apiOfflineUntil)
                 {
                     try
                     {
@@ -225,6 +265,7 @@ namespace MBS_SAP.Controllers
                                 int sId = reader.IsDBNull(5) ? 0 : reader.GetInt32(5);
                                 string sCode = reader.IsDBNull(6) ? "" : reader.GetString(6);
                                 string sName = reader.IsDBNull(7) ? "" : reader.GetString(7);
+                                if (IsExcludedExtensometerSensor(sId, sName)) continue;
                                 string sType = reader.IsDBNull(9) ? "Displacement" : reader.GetString(9);
                                 string uSuffix = reader.IsDBNull(10) ? "mm" : reader.GetString(10);
                                 string locDesc = reader.IsDBNull(12) ? "" : reader.GetString(12);
@@ -322,16 +363,21 @@ namespace MBS_SAP.Controllers
                         SELECT TOP 15
                             a.alert_id, d.device_name, d.site_location, s.sensor_name,
                             a.alert_level, a.metric_type, a.measured_value, a.threshold_value,
-                            a.alert_message, CONVERT(VARCHAR(30), a.reading_timestamp, 120) as reading_ts
+                            a.alert_message, CONVERT(VARCHAR(30), a.reading_timestamp, 120) as reading_ts,
+                            a.sensor_id
                         FROM tbl_t_slope_alert a
                         LEFT JOIN tbl_m_device d ON a.device_id = d.device_id
                         LEFT JOIN tbl_m_sensor s ON a.sensor_id = s.sensor_id
+                        WHERE a.sensor_id <> 1371
                         ORDER BY a.reading_timestamp DESC", conn))
                     {
                         using (var reader = await cmdAlert.ExecuteReaderAsync())
                         {
                             while (await reader.ReadAsync())
                             {
+                                var alertSensorName = reader.IsDBNull(3) ? "" : reader.GetString(3);
+                                var alertSensorId = reader.IsDBNull(10) ? (int?)null : reader.GetInt32(10);
+                                if (IsExcludedExtensometerSensor(alertSensorId, alertSensorName)) continue;
                                 string alertTs = reader.IsDBNull(9) ? "" : reader.GetString(9);
                                 if (!string.IsNullOrEmpty(alertTs) && DateTime.TryParse(alertTs, out var parsedAlertTs))
                                 {
@@ -374,12 +420,16 @@ namespace MBS_SAP.Controllers
                         {
                             while (await reader.ReadAsync())
                             {
+                                var hSensorId = reader.GetInt32(2);
+                                var hSensorName = reader.IsDBNull(3) ? "" : reader.GetString(3);
+                                if (IsExcludedExtensometerSensor(hSensorId, hSensorName)) continue;
+
                                 hourlyTrends.Add(new SlopeHourlyTrendDto
                                 {
                                     DeviceId = reader.GetInt32(0),
                                     DeviceName = reader.IsDBNull(1) ? "" : reader.GetString(1),
-                                    SensorId = reader.GetInt32(2),
-                                    SensorName = reader.IsDBNull(3) ? "" : reader.GetString(3),
+                                    SensorId = hSensorId,
+                                    SensorName = hSensorName,
                                     UnitSuffix = reader.IsDBNull(4) ? "mm" : reader.GetString(4),
                                     HourStr = reader.IsDBNull(5) ? "" : reader.GetString(5),
                                     AvgAccumulative = reader.IsDBNull(6) ? 0.0 : Convert.ToDouble(reader.GetDecimal(6)),
@@ -488,6 +538,8 @@ namespace MBS_SAP.Controllers
                     success = true,
                     dataSource,
                     apiConnected,
+                    ewsConfigured = _ewsArgatechService.IsConfigured,
+                    ewsMessage,
                     apiBaseUrl,
                     displacementThresholdMm = SlopeDisplacementCriticalThresholdMm,
                     rotaryAlarmActive = (criticalCount > 0) || sortedDevices.Any(d => d.Sensors.Any(s => s.AlertStatus == "CRITICAL" || Math.Abs(s.LatestValue) > SlopeDisplacementCriticalThresholdMm || Math.Abs(s.AccumulativeDisplacement) > SlopeDisplacementCriticalThresholdMm)),
@@ -680,6 +732,7 @@ namespace MBS_SAP.Controllers
                 int sId = elem.TryGetProperty("sensor_id", out var pSId) && pSId.TryGetInt32(out var vSId) ? vSId : 0;
                 string sCode = elem.TryGetProperty("sensor_code", out var pSCode) ? pSCode.GetString() ?? "" : "";
                 string sName = elem.TryGetProperty("sensor_name", out var pSName) ? pSName.GetString() ?? "" : "";
+                if (IsExcludedExtensometerSensor(sId, sName)) continue;
                 string sType = elem.TryGetProperty("sensor_type_name", out var pSType) ? pSType.GetString() ?? "Displacement" : "Displacement";
                 string uSuffix = elem.TryGetProperty("unit_suffix", out var pUSuffix) ? pUSuffix.GetString() ?? "mm" : "mm";
                 string locDesc = elem.TryGetProperty("location_desc", out var pLoc) ? pLoc.GetString() ?? "" : "";
@@ -836,6 +889,7 @@ namespace MBS_SAP.Controllers
                     CONVERT(VARCHAR(19), latest_timestamp, 120) AS latest_timestamp, 
                     latest_value, velocity_per_hour, alert_status
                 FROM dbo.vw_latest_slope_status
+                WHERE sensor_id <> 1371
                 ORDER BY alert_status DESC, device_id", conn);
             using var reader = await cmd.ExecuteReaderAsync();
             var list = new List<object>();
@@ -894,7 +948,8 @@ namespace MBS_SAP.Controllers
                     SUM(CASE WHEN alert_status = 'WARNING' THEN 1 ELSE 0 END) AS warning_count,
                     SUM(CASE WHEN alert_status = 'CRITICAL' THEN 1 ELSE 0 END) AS critical_count,
                     SUM(CASE WHEN alert_status = 'NO_DATA' OR alert_status IS NULL THEN 1 ELSE 0 END) AS no_data_count
-                FROM dbo.vw_latest_slope_status", conn);
+                FROM dbo.vw_latest_slope_status
+                WHERE sensor_id <> 1371", conn);
             using var reader = await cmd.ExecuteReaderAsync();
             if (await reader.ReadAsync())
             {

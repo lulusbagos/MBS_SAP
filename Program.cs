@@ -37,6 +37,9 @@ builder.Services.AddScoped<MBS_SAP.Services.SapQualityService>();
 builder.Services.AddHostedService<MBS_SAP.Services.SapQualityAuditScheduler>();
 builder.Services.AddScoped<MBS_SAP.Services.IndeximRosterService>();
 builder.Services.AddHostedService<MBS_SAP.Services.IndeximRosterSyncScheduler>();
+builder.Services.Configure<MBS_SAP.Services.EwsArgatechOptions>(builder.Configuration.GetSection("EwsArgatech"));
+builder.Services.AddSingleton<MBS_SAP.Services.EwsArgatechService>();
+builder.Services.AddHostedService<MBS_SAP.Services.EwsArgatechSyncScheduler>();
 builder.Services.AddHttpClient();
 builder.Services.AddMemoryCache();
 

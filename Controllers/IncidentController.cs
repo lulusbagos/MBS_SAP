@@ -373,7 +373,7 @@ namespace MBS_SAP.Controllers
             }
 
             var docCheck = MBS_SAP.Services.FileUploadValidator.ValidateDocument(excelFile, ".xlsx", ".csv");
-            if (!docCheck.IsValid)
+            if (!docCheck.IsValid || excelFile == null)
             {
                 TempData["ErrorMessage"] = docCheck.Error;
                 return RedirectToAction(nameof(Create));

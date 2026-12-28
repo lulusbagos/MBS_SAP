@@ -1166,7 +1166,7 @@ namespace MBS_SAP.Controllers
             if (!HasAccess()) return Unauthorized();
 
             var docCheck = MBS_SAP.Services.FileUploadValidator.ValidateDocument(file, ".xlsx");
-            if (!docCheck.IsValid)
+            if (!docCheck.IsValid || file == null)
             {
                 return BadRequest(new { success = false, message = docCheck.Error });
             }
