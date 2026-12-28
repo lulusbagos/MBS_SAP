@@ -5,6 +5,7 @@
     var userName = User.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value;
     var isAdmin = User.IsInRole("Admin");
     var userDept = User.FindFirst("Department")?.Value;
+    var userCompany = User.FindFirst("Company")?.Value;
 }
 
 <style>
@@ -614,7 +615,9 @@
                              }
                              @if (hasPhotos)
                              {
-                                 var isAuthorized = isAdmin || (!string.IsNullOrEmpty(userNik) && (string.Equals(item.Nik, userNik, StringComparison.OrdinalIgnoreCase) || string.Equals(item.NikPja, userNik, StringComparison.OrdinalIgnoreCase) || string.Equals(item.NikPic, userNik, StringComparison.OrdinalIgnoreCase))) || 
+                                 var isSamePjaCompany = !string.IsNullOrWhiteSpace(userCompany) && !string.IsNullOrWhiteSpace(item.Pja) &&
+                                                        string.Equals(item.Pja.Trim(), userCompany.Trim(), StringComparison.OrdinalIgnoreCase);
+                                 var isAuthorized = isAdmin || isSamePjaCompany || (!string.IsNullOrEmpty(userNik) && (string.Equals(item.Nik, userNik, StringComparison.OrdinalIgnoreCase) || string.Equals(item.NikPja, userNik, StringComparison.OrdinalIgnoreCase) || string.Equals(item.NikPic, userNik, StringComparison.OrdinalIgnoreCase))) || 
                                                     (!string.IsNullOrEmpty(userDept) && (string.Equals(item.Departemen, userDept, StringComparison.OrdinalIgnoreCase) || string.Equals(item.DepartemenPja, userDept, StringComparison.OrdinalIgnoreCase) || string.Equals(item.DepartemenPic, userDept, StringComparison.OrdinalIgnoreCase)));
                                  @if (isAuthorized)
                                  {

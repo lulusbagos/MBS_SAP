@@ -412,7 +412,10 @@
 
                             @if (!string.IsNullOrEmpty(item.FotoTemuan))
                             {
-                                var isUploaderOrPja = item.Nik == currentUserNik || (!string.IsNullOrEmpty(item.NikPja) && item.NikPja == currentUserNik);
+                                var currentUserCompany = User.FindFirst("Company")?.Value;
+                                var isSamePjaCompany = !string.IsNullOrWhiteSpace(currentUserCompany) && !string.IsNullOrWhiteSpace(item.Pja) &&
+                                                       string.Equals(item.Pja.Trim(), currentUserCompany.Trim(), StringComparison.OrdinalIgnoreCase);
+                                var isUploaderOrPja = User.IsInRole("Admin") || isSamePjaCompany || item.Nik == currentUserNik || (!string.IsNullOrEmpty(item.NikPja) && item.NikPja == currentUserNik);
                                 if (isUploaderOrPja)
                                 {
                                     var displayPath = item.FotoTemuan.StartsWith("http") 
