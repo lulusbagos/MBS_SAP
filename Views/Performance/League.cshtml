@@ -4093,7 +4093,8 @@
                                         var rankClass = "";
                                         var rankText = empIdx.ToString();
                                         var zeroTarget = (emp.mtdTotalTarget == 0 || (emp.hasRoster && emp.onsiteDays == 0));
-                                        double evalRate = isVolumeMode ? (double)emp.complianceRate : (double)emp.totalScore;
+                                        double compRate = (double)emp.complianceRate;
+                                        double evalRate = compRate;
 
                                         if (zeroTarget)
                                         {
@@ -4120,7 +4121,23 @@
                                             rankClass = "league-rank-relegation";
                                         }
 
-                                        var rowStyle = zeroTarget ? "background-color: #f8fafc !important; border-left: 4px solid #cbd5e1 !important;" : $"background-color: {GetRowBgColor(evalRate)} !important; border-left: 4px solid {GetRowBorderColor(evalRate)} !important;";
+                                        string rowStyle;
+                                        if (zeroTarget)
+                                        {
+                                            rowStyle = "background-color: #f8fafc !important; border-left: 4px solid #cbd5e1 !important;";
+                                        }
+                                        else if (compRate >= 80)
+                                        {
+                                            rowStyle = "background-color: rgba(22, 163, 74, 0.05) !important; border-left: 4px solid #16a34a !important;";
+                                        }
+                                        else if (compRate >= 40)
+                                        {
+                                            rowStyle = "background-color: rgba(245, 158, 11, 0.12) !important; border-left: 4px solid #f59e0b !important;";
+                                        }
+                                        else
+                                        {
+                                            rowStyle = "background-color: rgba(239, 68, 68, 0.10) !important; border-left: 4px solid #ef4444 !important;";
+                                        }
 
                                         <tr class="@rowClass player-row" style="@rowStyle" data-dept="@emp.departmentName" data-company="@emp.companyName">
                                             <td class="text-center">
@@ -4252,7 +4269,19 @@
                                                         @(((double)emp.totalScore).ToString("F1")) pts
                                                     </div>
                                                     <div class="player-score-sub" style="font-size: 10px; color: #64748b; font-weight: 600;" title="Kepatuhan Capaian Target SAP & Keaktifan Laporan (Nilai tambah saat skor PTS sama)">
-                                                        Capaian: <span style="color: @GetRateColor((double)emp.complianceRate); font-weight: 700;">@emp.complianceRate%</span>
+                                                        @if (compRate < 80)
+                                                        {
+                                                            var capBadgeBg = compRate >= 40 ? "#fef3c7" : "#fee2e2";
+                                                            var capBadgeFg = compRate >= 40 ? "#b45309" : "#b91c1c";
+                                                            var capBadgeBd = compRate >= 40 ? "#fcd34d" : "#fca5a5";
+                                                            <span class="badge py-0 px-1" style="background: @capBadgeBg; color: @capBadgeFg; border: 1px solid @capBadgeBd; font-size: 9.5px; font-weight: 800;" title="Capaian di bawah 80%">
+                                                                Capaian: @emp.complianceRate%
+                                                            </span>
+                                                        }
+                                                        else
+                                                        {
+                                                            <span>Capaian: <span style="color: @GetRateColor(compRate); font-weight: 700;">@emp.complianceRate%</span></span>
+                                                        }
                                                         <span class="text-muted mx-0.5">&bull;</span>
                                                         <span class="badge py-0 px-1" style="background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; font-size: 9px; font-weight: 700;" title="Total realisasi laporan safety: @emp.totalActualAll laporan.">
                                                             <i class="bi bi-shield-check me-0.5"></i>@emp.totalActualAll Lap
