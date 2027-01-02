@@ -533,7 +533,7 @@
             <div class="col-md-2 col-sm-6">
                 <label class="form-label fw-bold mb-1" style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-muted);">TAHUN</label>
                 <select name="year" class="form-select border-2 shadow-sm fw-bold" style="border-radius: 8px; font-size: 13px;" onchange="this.form.submit();">
-                    @for (int y = 2024; y <= 2026; y++)
+                    @for (int y = 2024; y <= DateTime.Today.Year + 1; y++)
                     {
                         if (y == selectedYear)
                         {

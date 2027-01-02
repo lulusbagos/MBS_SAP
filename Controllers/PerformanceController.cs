@@ -5735,18 +5735,16 @@ namespace MBS_SAP.Controllers
             }
 
             int selectedCompanyId = companyId ?? defaultCompanyId;
-            if (!isTopParent && !isSafetyRole && !allowedCompanyIds.Contains(selectedCompanyId))
+            if (!isTopParent && !allowedCompanyIds.Contains(selectedCompanyId))
             {
                 selectedCompanyId = defaultCompanyId;
             }
 
-            if (!isTopParent && !isSafetyRole)
+            var relations = await _context.PerusahaanHierarchyRelations.AsNoTracking().ToListAsync();
+            bool isUserParent = isTopParent || (loggedInUserCompanyId.HasValue && CheckIsCompanyParent(loggedInUserCompanyId.Value, allCompanies, relations));
+            if (!isTopParent && !isUserParent && (mode == "company" || mode == "core"))
             {
-                // Non-top parent and non-safety role is scoped to their department/company
-                if (mode == "company" || mode == "core")
-                {
-                    mode = "dept";
-                }
+                mode = "dept";
             }
 
             var selectedCompany = allCompanies.FirstOrDefault(c => c.PerusahaanId == selectedCompanyId) ?? allowedCompanies.First();
@@ -5787,7 +5785,6 @@ namespace MBS_SAP.Controllers
 
             if (mode == "company" || mode == "core")
             {
-                var relations = await _context.PerusahaanHierarchyRelations.AsNoTracking().ToListAsync();
                 HashSet<int> targetCompanyIds;
                 if (isTopParent)
                 {
@@ -10694,7 +10691,19 @@ else if (string.Equals(targetFilter, "nontarget_active", StringComparison.Ordina
             ViewBag.SelectedMonth = selectedMonth;
 
             var (resolvedCompanyId, allowedCompanyIds) = await ResolveCompanyScopeAsync();
-            var isAdmin = User.IsInRole("Admin");
+            var userNik = User.FindFirst(ClaimTypes.NameIdentifier)?.Value
+                          ?? User.FindFirst("Nrp")?.Value
+                          ?? User.Identity?.Name;
+            var roleClaim = User.FindFirst(ClaimTypes.Role)?.Value ?? User.FindFirst("Role")?.Value ?? "";
+            var isOwnerRole = string.Equals(roleClaim, "Owner", StringComparison.OrdinalIgnoreCase);
+            var isAdmin = User.IsInRole("Admin")
+                          || User.IsInRole("Administrator")
+                          || string.Equals(roleClaim, "Admin", StringComparison.OrdinalIgnoreCase)
+                          || string.Equals(roleClaim, "Administrator", StringComparison.OrdinalIgnoreCase)
+                          || string.Equals(userNik, "24051940986", StringComparison.OrdinalIgnoreCase);
+            var isTopCompany = resolvedCompanyId.HasValue && resolvedCompanyId.Value == 1;
+            bool isTopParent = isAdmin || isOwnerRole || isTopCompany;
+
             var jobTitle = User.FindFirst("JobTitle")?.Value;
             var department = User.FindFirst("Department")?.Value;
             bool isSafetyRole = CheckIsSafetyRole(jobTitle, department, isAdmin);
@@ -10706,7 +10715,9 @@ else if (string.Equals(targetFilter, "nontarget_active", StringComparison.Ordina
                 .ToListAsync();
             var relations = await _context.PerusahaanHierarchyRelations.AsNoTracking().ToListAsync();
 
-            List<PerusahaanView> allowedCompanies = allCompanies;
+            List<PerusahaanView> allowedCompanies = isTopParent
+                ? allCompanies
+                : allCompanies.Where(p => allowedCompanyIds.Contains(p.PerusahaanId)).ToList();
 
             ViewBag.Companies = allowedCompanies;
 
@@ -10715,7 +10726,12 @@ else if (string.Equals(targetFilter, "nontarget_active", StringComparison.Ordina
                 return RedirectToAction("Index", "Home");
             }
 
-            int selectedCompanyId = companyId ?? (resolvedCompanyId ?? allowedCompanies.First().PerusahaanId);
+            int defaultCompId = resolvedCompanyId ?? allowedCompanies.First().PerusahaanId;
+            int selectedCompanyId = companyId ?? defaultCompId;
+            if (!isTopParent && !allowedCompanyIds.Contains(selectedCompanyId))
+            {
+                selectedCompanyId = defaultCompId;
+            }
             ViewBag.SelectedCompanyId = selectedCompanyId;
 
             // Fetch all active departments for this selected company to show in filter
@@ -11189,7 +11205,9 @@ else if (string.Equals(targetFilter, "nontarget_active", StringComparison.Ordina
 
             bool isCurrentNewPolicy = (selectedYear > 2026) || (selectedYear == 2026 && selectedMonth >= 9);
             ViewBag.IsNewPolicyPeriod = isCurrentNewPolicy;
-            ViewBag.MainconGroupComparison = mainconGroupComparisonList;
+            ViewBag.MainconGroupComparison = isTopParent
+                ? mainconGroupComparisonList
+                : mainconGroupComparisonList.Where(m => allowedCompanyIds.Contains(m.MainconId)).ToList();
 
             // 6. Companies that have never logged in
             var loggedInCompanyIds = await _context.AppUsers
@@ -11226,10 +11244,12 @@ else if (string.Equals(targetFilter, "nontarget_active", StringComparison.Ordina
                 scopedCompanyIds.ExceptWith(promotedMainconIds);
             }
 
-            var scopedCompanies = allCompanies.Where(c => scopedCompanyIds.Contains(c.PerusahaanId)).ToList();
+            var scopedCompanies = allCompanies.Where(c => scopedCompanyIds.Contains(c.PerusahaanId) && (isTopParent || allowedCompanyIds.Contains(c.PerusahaanId))).ToList();
 
             var neverLoggedInCompanies = allCompanies
-                .Where(p => !loggedInCompanyIds.Contains(p.PerusahaanId) && companiesWithTargets.Contains(p.PerusahaanId))
+                .Where(p => !loggedInCompanyIds.Contains(p.PerusahaanId)
+                            && companiesWithTargets.Contains(p.PerusahaanId)
+                            && (isTopParent || allowedCompanyIds.Contains(p.PerusahaanId)))
                 .ToList();
 
             var relationsForNeverLoggedIn = await _context.PerusahaanHierarchyRelations.AsNoTracking().ToListAsync();

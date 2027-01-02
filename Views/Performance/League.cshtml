@@ -1196,7 +1196,7 @@
             <div class="col-md-2 col-sm-6">
                 <label class="form-label text-muted fw-bold mb-1" style="font-size: 11px;">TAHUN</label>
                 <select name="year" class="form-select border-2 shadow-sm fw-bold" style="border-radius: 8px; font-size: 13px;" onchange="this.form.submit();">
-                    @for (int y = 2024; y <= 2026; y++)
+                    @for (int y = 2024; y <= DateTime.Today.Year + 1; y++)
                     {
                         if (y == selectedYear)
                         {
@@ -5425,7 +5425,7 @@
                                         </div>
                                         <div class="col-5">
                                             <select id="exportPeriodicStartYear" class="form-select form-select-sm border fw-bold" style="border-radius: 6px; font-size: 12px;" onchange="onPeriodicFilterChange();">
-                                                @for (int y = 2024; y <= 2027; y++)
+                                                @for (int y = 2024; y <= DateTime.Today.Year + 1; y++)
                                                 {
                                                     if (y == selectedYear)
                                                     {
@@ -5472,7 +5472,7 @@
                                         </div>
                                         <div class="col-5">
                                             <select id="exportPeriodicEndYear" class="form-select form-select-sm border fw-bold" style="border-radius: 6px; font-size: 12px;" onchange="onPeriodicFilterChange();">
-                                                @for (int y = 2024; y <= 2027; y++)
+                                                @for (int y = 2024; y <= DateTime.Today.Year + 1; y++)
                                                 {
                                                     if (y == selectedYear)
                                                     {
